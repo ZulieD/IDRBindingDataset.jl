@@ -67,6 +67,30 @@ end
     @test result.mismatches == Set([3])
 end
 
+@testitem "Partner chains in contact and their sequences" begin
+    using Test
+    using IDRBindingDataset: _contacting_chains, _partner_chain_sequence
+    using IDRBindingDataset.MIToS.PDB: PDBResidue, PDBResidueIdentifier, PDBAtom,
+                                       Coordinates
+
+    atom(x) = PDBAtom(Coordinates(x, 0.0, 0.0), "CA", "C", 1.0, "0.0", "", "")
+    residue(chain, number, name, x) = PDBResidue(
+        PDBResidueIdentifier(number, number, name, "ATOM", "1", chain), [atom(x)])
+
+    interface = [residue("A", "1", "MET", 0.0)]
+    partners = [residue("B", "1", "GLY", 4.0), residue("C", "1", "DA", 3.0),
+        residue("D", "1", "LYS", 50.0)]
+    @test _contacting_chains(interface, partners, 6.0) == Set(["B", "C"])
+    @test isempty(_contacting_chains(typeof(interface)(), partners, 6.0))
+
+    structure = [residue("B", "1", "GLY", 4.0), residue("B", "2", "LYS", 8.0),
+        residue("C", "1", "DA", 3.0), residue("C", "2", "DT", 6.0),
+        residue("E", "1", "G", 1.0), residue("E", "2", "U", 2.0)]
+    @test _partner_chain_sequence(structure, "B") == "GK"
+    @test _partner_chain_sequence(structure, "C") == "at"
+    @test _partner_chain_sequence(structure, "E") == "gu"
+end
+
 @testitem "Positions are encoded as compact ranges" begin
     using Test
     using IDRBindingDataset: _format_position_ranges, _parse_residue_ranges

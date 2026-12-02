@@ -10,7 +10,8 @@ using DataFrames
 #     not binding sites of interest here, or
 #   - a match of an ELM class regex lying entirely in a DisProt binding region
 #     (residues labelled 2),
-# and NaN elsewhere (no evidence; never a 0 vote). Only the ELM classes of the
+# 0 on the other DisProt disordered residues (labels 1/2: no motif found) and
+# NaN on ordered residues (not considered). Only the ELM classes of the
 # selected types are used (default: LIG ligand, DOC docking, DEG degron).
 # There is no disorder information in this source.
 # ---------------------------------------------------------------------------
@@ -101,8 +102,9 @@ inside DisProt binding regions (labels `2`), restricted to the ELM class types
 
 Returns one row per dataset protein with `n_instances`, `instances`,
 `n_regex_matches`, `regex_matches` (`ELMIdentifier:start-end`, `;`-separated),
-`slim_positions` (ranges) and `Label_SLiM` (`1` on motif residues, `NaN`
-elsewhere; one value per UniProt residue).
+`slim_positions` (ranges) and `Label_SLiM` (`1` on motif residues, `0` on the
+other DisProt disordered residues, `NaN` on ordered residues; one value per
+UniProt residue).
 """
 function build_slim_labels_table(dataset::AbstractDataFrame,
         elm_instances::AbstractDataFrame, elm_index::AbstractDataFrame;
@@ -151,7 +153,8 @@ function build_slim_labels_table(dataset::AbstractDataFrame,
         regex_hits = sort!(_regex_matches_in_region(sequence, classes, in_binding);
             by = hit -> (hit[2], hit[3], hit[1]))
 
-        label = fill(NaN, n_positions)
+        # 0 on disordered residues without motif, NaN on ordered residues.
+        label = [disordered ? 0.0 : NaN for disordered in in_disorder]
         for (_, start, stop) in vcat(protein_instances, regex_hits)
             label[start:stop] .= 1.0
         end
@@ -177,5 +180,5 @@ const _SLIM_LABELS_COLUMN_DEFINITIONS = [
     "n_regex_matches" => "matches of ELM class regexes lying entirely in a DisProt binding region (labels `2`)",
     "regex_matches" => "regex matches (`ELMIdentifier:start-end`, `;`-separated)",
     "slim_positions" => "residues in an instance or a regex match (ranges)",
-    "Label_SLiM" => "`1` on residues of an annotated ELM instance in DisProt disordered residues or of an ELM regex match in a DisProt binding region, `NaN` elsewhere (no evidence; no disorder information)"
+    "Label_SLiM" => "`1` on residues of an annotated ELM instance in DisProt disordered residues or of an ELM regex match in a DisProt binding region; `0` on the other DisProt disordered residues (no motif found); `NaN` on ordered residues (no disorder information)"
 ]

@@ -1,0 +1,14 @@
+julia version 1.12.7
+GKS: cannot open display - headless operation mode active
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+PDB pairs per reason:
+  duplicate                         4146
+  low_identity                      505
+  low_quality                       478
+  mutation_in_binding_region        1054
+  status:no_heteromeric_partner     10118
+  status:no_mapped_residue          22
+  status:no_sifts                   952
+  status:no_target_chain            1
+  used                              3513
+Aggregated labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/aggregated_labels/aggregated_labels.csv.gz (proteins=578, PDB pairs used=3513/20789).

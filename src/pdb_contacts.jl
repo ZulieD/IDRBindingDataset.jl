@@ -210,6 +210,57 @@ function _chain_sequence(residues, chain::AbstractString)::String
 end
 
 """
+    _NUCLEOTIDE_ONE_LETTER
+
+Lowercase one-letter codes of RNA/DNA residues, so that nucleic-acid partners
+get a usable sequence (and never collide with protein sequences).
+"""
+const _NUCLEOTIDE_ONE_LETTER = Dict("A" => 'a', "C" => 'c', "G" => 'g', "U" => 'u',
+    "DA" => 'a', "DC" => 'c', "DG" => 'g', "DT" => 't', "DU" => 'u', "I" => 'i',
+    "DI" => 'i')
+
+"""
+    _partner_chain_sequence(residues, chain)::String
+
+One-letter sequence of the polymer residues of a partner `chain`: amino acids in
+uppercase, nucleotides in lowercase (`X` for other residues).
+"""
+function _partner_chain_sequence(residues, chain::AbstractString)::String
+    String([get(_NUCLEOTIDE_ONE_LETTER, residue.id.name,
+                _one_letter_code(residue.id.name))
+            for residue in residues
+            if residue.id.chain == chain && _is_polymer_residue(residue)])
+end
+
+"""
+    _contacting_chains(query_residues, partner_residues, cutoff)::Set{String}
+
+Chains of the `partner_residues` having at least one atom within `cutoff` Å of
+a `query` residue (pass only the interface residues of the query to keep this
+cheap).
+"""
+function _contacting_chains(query_residues, partner_residues, cutoff::Real)::Set{String}
+    chains = Set{String}()
+    query = [residue for residue in query_residues if !isempty(residue.atoms)]
+    isempty(query) && return chains
+    query_spheres = [_residue_center_and_radius(residue) for residue in query]
+    for partner_residue in partner_residues
+        partner_residue.id.chain in chains && continue
+        isempty(partner_residue.atoms) && continue
+        center, radius = _residue_center_and_radius(partner_residue)
+        for (residue, (query_center, query_radius)) in zip(query, query_spheres)
+            sqrt(sum(abs2, center - query_center)) > radius + query_radius + cutoff &&
+                continue
+            if MIToS.PDB.contact(residue, partner_residue, Float64(cutoff))
+                push!(chains, partner_residue.id.chain)
+                break
+            end
+        end
+    end
+    chains
+end
+
+"""
     _kmer_fraction(query, reference; k = PDB_CONTACT_HOMO_KMER_LENGTH)::Float64
 
 Fraction of the `k`-mers of `query` present in `reference`.
@@ -390,7 +441,8 @@ function _empty_pdb_contacts_table()::DataFrame
         method = String[], resolution = Union{Missing, Float64}[],
         quality_category = String[], status = String[],
         chains = Union{Missing, String}[], partner_chains = Union{Missing, String}[],
-        homo_chains_excluded = Union{Missing, String}[], identity = Float64[],
+        homo_chains_excluded = Union{Missing, String}[],
+        partner_sequences = Union{Missing, String}[], identity = Float64[],
         mismatch_positions = Union{Missing, String}[], resolved_positions = Union{
             Missing, String}[], n_contacts = Int[],
         contact_positions = Union{Missing, String}[])
@@ -420,6 +472,7 @@ function _protein_pdb_contacts_row(
 )
     entry = _pdb_entry_id(pdb)
     row(status; chains = String[], partners = String[], homo = String[],
+        partner_sequences = String[],
         identity = NaN, mismatches = Int[], resolved = Int[], contacts = Int[]) = (
         protein_disprot_id = String(protein_disprot_id), protein_id = String(protein_id),
         PDB = entry, method = quality === nothing ? "missing" : quality.method,
@@ -427,7 +480,10 @@ function _protein_pdb_contacts_row(
         quality_category = string(_pdb_quality_category(quality)), status = status,
         chains = _optional_chain_list(chains),
         partner_chains = _optional_chain_list(partners),
-        homo_chains_excluded = _optional_chain_list(homo), identity = identity,
+        homo_chains_excluded = _optional_chain_list(homo),
+        partner_sequences = isempty(partner_sequences) ? missing :
+                            join(partner_sequences, ";"),
+        identity = identity,
         mismatch_positions = _format_position_ranges(mismatches),
         resolved_positions = _format_position_ranges(resolved),
         n_contacts = length(contacts), contact_positions = _format_position_ranges(contacts))
@@ -454,6 +510,7 @@ function _protein_pdb_contacts_row(
     sifts_records = _read_sifts_residue_records(sifts)
 
     resolved, contacts, mismatches = Set{Int}(), Set{Int}(), Set{Int}()
+    interface_residues = MIToS.PDB.PDBResidue[]
     n_mapped = n_identical = 0
     for chain in chains
         query = [residue
@@ -463,6 +520,7 @@ function _protein_pdb_contacts_row(
             get(sifts_records, chain, SIFTSResidueRecord[]), protein_id)
         hits = isempty(partner_residues) ? Set{Int}() :
                _interface_residue_indices(query, partner_residues, contact_cutoff)
+        append!(interface_residues, query[sort!(collect(hits))])
         chain_result = _chain_contact_positions(query, mapping, hits, sequence)
         union!(resolved, chain_result.resolved)
         union!(contacts, chain_result.contacts)
@@ -477,8 +535,12 @@ function _protein_pdb_contacts_row(
     end
     status = n_mapped == 0 ? "no_mapped_residue" :
              isempty(partners) ? "no_heteromeric_partner" : "ok"
+    # Sequences of the partner chains in contact (partner identity for script 20).
+    contacting = _contacting_chains(interface_residues, partner_residues, contact_cutoff)
+    partner_sequences = sort!(unique!([_partner_chain_sequence(residues, chain)
+                                       for chain in contacting]))
     row(status; chains = chains, partners = partners, homo = homo_excluded,
-        identity = identity, mismatches = mismatches, resolved = resolved,
+        partner_sequences = partner_sequences, identity = identity, mismatches = mismatches, resolved = resolved,
         contacts = contacts)
 end
 
@@ -584,6 +646,7 @@ const _PDB_CONTACTS_COLUMN_DEFINITIONS = [
     "chains" => "protein chains of the PDB entry used (SIFTS chains present in the mmCIF, `;`-separated)",
     "partner_chains" => "heteromeric partner chains (polymer chains that are not copies of the protein)",
     "homo_chains_excluded" => "other copies of the protein excluded from partners (k-mer identity)",
+    "partner_sequences" => "observed sequences of the partner chains in contact with the protein (amino acids uppercase, nucleotides lowercase; sorted, unique, `;`-separated); used by 20_aggregated_labels.jl to detect PDB entries with the same partner",
     "identity" => "fraction of observed protein residues mapped to UniProt (all protein chains) whose amino acid matches the UniProt sequence (`NaN` if none); entries below `PDB_CONTACT_MIN_MAPPING_IDENTITY` are not used for the aggregated labels",
     "mismatch_positions" => "UniProt positions (ranges) where an observed residue of a protein chain differs from the UniProt sequence (mutations, modified residues); not used for the aggregated labels, and an entry with one on the DisProt binding region ± `BINDING_REGION_FLANK` residues is not used",
     "resolved_positions" => "UniProt positions observed in the structure, as ranges (`12-40;55`)",

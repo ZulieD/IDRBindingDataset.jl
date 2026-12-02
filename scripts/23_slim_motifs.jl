@@ -43,8 +43,8 @@ Short linear motif (SLiM) evidence from ELM for each dataset protein, keyed by
 `protein_disprot_id` and `protein_id`. A residue gets `Label_SLiM = 1` when it
 lies in an annotated ELM instance of the protein lying entirely in DisProt
 disordered residues (labels 1/2), or in a match of an ELM class regex lying
-entirely in a DisProt binding region (labels 2); `NaN` elsewhere (ordered
-residues are never marked).
+entirely in a DisProt binding region (labels 2); `0` on the other DisProt
+disordered residues (no motif found); `NaN` on ordered residues.
 No disorder information. Used as the fifth source of 24_final_labels.jl.
 
 Input: ELM `instances.tsv` and `elms_index.tsv` downloaded by
@@ -137,7 +137,8 @@ One row per dataset protein. `Label_SLiM` has one value per residue of the
 UniProt sequence: `1` on residues of an annotated ELM instance of the protein
 (`InstanceLogic` not excluded) lying entirely in DisProt disordered residues
 (labels `1`/`2`), or of a match of an ELM class regex lying
-entirely in a DisProt binding region (labels `2`); `NaN` elsewhere. Only ELM
+entirely in a DisProt binding region (labels `2`); `0` on the other DisProt
+disordered residues (no motif found); `NaN` on ordered residues. Only ELM
 classes of types $(join(options.elm_types, ", ")) are used. There is no disorder
 information in this source. ELM-derived data: kept in scratch, not versioned.
 """,

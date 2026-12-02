@@ -11,12 +11,77 @@ using DataFrames
 # PDB evidence: N = number of used PDB entries where a residue is observed
 # (`pdb_N`), x = number of those where it contacts a partner chain (contacts
 # are only kept on DisProt disordered residues, labels 1 or 2), p_pdb = x / N.
+# Redundant entries are removed first: two used entries are duplicates when
+# their partners in contact are the same (same partner chain sequences, k-mer
+# test as for homo-chains) and their observed regions of the protein overlap
+# (>= `duplicate_min_overlap` of the smaller one); only the entry with the most
+# observed residues, then the best resolution, is kept.
 # Per-source labels are written here; combined final labels are computed later.
 #
 # Thresholds are project choices (not taken from a reference), kept as named
 # constants and exposed as keyword arguments.
 # ---------------------------------------------------------------------------
 const PDB_LABEL_MAX_RESOLUTION = 5.0      # PDB used if resolution < this (Å)
+const PDB_DUPLICATE_MIN_OVERLAP = 0.5     # overlap of observed regions for duplicates
+
+"""
+    _same_partners(a, b; min_fraction = PDB_CONTACT_HOMO_KMER_MIN_FRACTION)::Bool
+
+`true` when two partner sets (vectors of partner chain sequences) are the same:
+every sequence of each set matches a sequence of the other set (k-mer fraction
+of the shorter against the longer at least `min_fraction`, so that partially
+observed copies of the same chain match). Two empty sets are the same.
+"""
+function _same_partners(a::AbstractVector{<:AbstractString},
+        b::AbstractVector{<:AbstractString};
+        min_fraction::Real = PDB_CONTACT_HOMO_KMER_MIN_FRACTION)::Bool
+    matches(x, y) = length(x) <= length(y) ? _kmer_fraction(x, y) >= min_fraction :
+                    _kmer_fraction(y, x) >= min_fraction
+    all(x -> any(y -> matches(x, y), b), a) && all(y -> any(x -> matches(x, y), a), b)
+end
+
+"""
+    _remove_duplicate_pdbs(rows, n_positions; min_overlap = PDB_DUPLICATE_MIN_OVERLAP)
+
+Split used contacts `rows` of one protein into `(kept, duplicate_of)`: entries
+are visited from the most observed residues (mismatches excluded) to the
+fewest, then by resolution (missing last) and PDB code; an entry is a duplicate
+of an already kept entry with the same partners (`_same_partners` on
+`partner_sequences`) whose observed region overlaps at least `min_overlap` of
+the smaller region. `duplicate_of` maps a dropped PDB code to the kept one.
+"""
+function _remove_duplicate_pdbs(rows, n_positions::Integer;
+        min_overlap::Real = PDB_DUPLICATE_MIN_OVERLAP)
+    entries = map(rows) do row
+        mismatches = Set(_parse_residue_ranges(row.mismatch_positions))
+        observed = Set(p
+        for p in _parse_residue_ranges(row.resolved_positions)
+        if 1 <= p <= n_positions && !(p in mismatches))
+        partners = ismissing(row.partner_sequences) ? String[] :
+                   String.(split(row.partner_sequences, ";"; keepempty = false))
+        resolution = ismissing(row.resolution) || isnan(row.resolution) ? Inf :
+                     Float64(row.resolution)
+        (row = row, observed = observed, partners = partners, resolution = resolution)
+    end
+    sort!(entries; by = e -> (-length(e.observed), e.resolution, String(e.row.PDB)))
+    kept = eltype(entries)[]
+    duplicate_of = Dict{String, String}()
+    for entry in entries
+        index = findfirst(kept) do other
+            smaller = min(length(entry.observed), length(other.observed))
+            smaller > 0 &&
+                length(intersect(entry.observed, other.observed)) >=
+                min_overlap * smaller &&
+                _same_partners(entry.partners, other.partners)
+        end
+        if index === nothing
+            push!(kept, entry)
+        else
+            duplicate_of[String(entry.row.PDB)] = String(kept[index].row.PDB)
+        end
+    end
+    ([entry.row for entry in kept], duplicate_of)
+end
 
 """
     _passes_pdb_quality(category, resolution; max_resolution, keep_no_resolution, keep_no_info)
@@ -174,7 +239,8 @@ end
         max_resolution = PDB_LABEL_MAX_RESOLUTION, keep_no_resolution = true,
         keep_no_info = true, keep_pdb_without_partner = false,
         min_identity = PDB_CONTACT_MIN_MAPPING_IDENTITY,
-        binding_flank = BINDING_REGION_FLANK)
+        binding_flank = BINDING_REGION_FLANK, remove_duplicates = true,
+        duplicate_min_overlap = PDB_DUPLICATE_MIN_OVERLAP)
 
 Aggregate DisProt labels, UniProt binding sites (`build_uniprot_binding_sites_table`)
 and PDB contacts (`build_pdb_contacts_table`) into one row per DisProt protein.
@@ -186,13 +252,17 @@ entries without resolution or absent from the quality table are kept unless
 `keep_no_resolution` / `keep_no_info` are `false`). Entries whose PDB/UniProt
 sequence `identity` is below `min_identity`, or with a mismatched residue on the
 DisProt binding region extended by `binding_flank` residues on each side, are
-not used; other mismatched residues are not counted.
+not used; other mismatched residues are not counted. With `remove_duplicates`,
+entries with the same partners in contact and overlapping observed regions are
+counted once (`_remove_duplicate_pdbs`): the one with the most observed
+residues, then the best resolution.
 PDB contacts are only counted on DisProt disordered residues (labels `1`/`2`).
 
 Only proteins with at least one used PDB entry are returned. Returns
 `(table, pdb_log)` where `pdb_log` gives, for every contacts row, whether the
 entry was used and why (`used`, `status:<status>`, `low_quality`,
-`low_identity`, `mutation_in_binding_region`, `no_resolved_position`).
+`low_identity`, `mutation_in_binding_region`, `no_resolved_position`,
+`duplicate`), with `duplicate_of` the kept entry for duplicates.
 """
 function build_aggregated_labels_table(
         dataset::AbstractDataFrame,
@@ -203,15 +273,18 @@ function build_aggregated_labels_table(
         keep_no_info::Bool = true,
         keep_pdb_without_partner::Bool = false,
         min_identity::Real = PDB_CONTACT_MIN_MAPPING_IDENTITY,
-        binding_flank::Integer = BINDING_REGION_FLANK
+        binding_flank::Integer = BINDING_REGION_FLANK,
+        remove_duplicates::Bool = true,
+        duplicate_min_overlap::Real = PDB_DUPLICATE_MIN_OVERLAP
 )
     _require_columns(dataset, [:protein_id, :protein_disprot_id, :residue_labels], "dataset")
     _require_columns(uniprot_binding_sites, [:protein_id, :residues_binding_in_uniprot],
         "uniprot_binding_sites")
     _require_columns(pdb_contacts,
         [:protein_disprot_id, :protein_id, :PDB, :status, :quality_category, :resolution,
-            :identity, :mismatch_positions, :resolved_positions, :contact_positions],
-        "pdb_contacts (rerun 19_pdb_contacts.jl if `mismatch_positions` is missing)")
+            :identity, :mismatch_positions, :resolved_positions, :contact_positions,
+            :partner_sequences],
+        "pdb_contacts (rerun 19_pdb_contacts.jl if `mismatch_positions` or `partner_sequences` is missing)")
 
     labels_by_protein = _dataset_residue_labels_by_protein(dataset)
     uniprot_by_protein = Dict(String(row.protein_id) =>
@@ -220,7 +293,8 @@ function build_aggregated_labels_table(
     usable_statuses = keep_pdb_without_partner ? ("ok", "no_heteromeric_partner") : ("ok",)
 
     pdb_log = DataFrame(protein_disprot_id = String[], protein_id = String[],
-        PDB = String[], used = Bool[], reason = String[])
+        PDB = String[], used = Bool[], reason = String[],
+        duplicate_of = Union{Missing, String}[])
     table = _empty_aggregated_labels_table()
 
     for protein_rows in groupby(DataFrame(pdb_contacts), :protein_id; sort = true)
@@ -251,8 +325,19 @@ function build_aggregated_labels_table(
                 "used"
             end
             push!(pdb_log, (protein_disprot_id, protein_id, String(row.PDB),
-                reason == "used", reason))
+                reason == "used", reason, missing))
             reason == "used" && push!(kept, row)
+        end
+        if remove_duplicates && length(kept) > 1
+            kept, duplicate_of = _remove_duplicate_pdbs(kept, length(labels);
+                min_overlap = duplicate_min_overlap)
+            for log_index in (nrow(pdb_log) - nrow(protein_rows) + 1):nrow(pdb_log)
+                kept_pdb = get(duplicate_of, pdb_log.PDB[log_index], nothing)
+                kept_pdb === nothing && continue
+                pdb_log.used[log_index] = false
+                pdb_log.reason[log_index] = "duplicate"
+                pdb_log.duplicate_of[log_index] = kept_pdb
+            end
         end
 
         aggregated = _protein_aggregated_labels_row(protein_disprot_id, protein_id, labels,

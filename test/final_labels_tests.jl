@@ -59,8 +59,10 @@ end
         Label_chemical_shift_disorder = ["[NaN,0.0,1.0,1.0]", "[NaN,NaN,NaN]"],
         Label_chemical_shift_binding = ["[NaN,NaN,1.0,1.0]", "[NaN,NaN,NaN]"])
 
-    # SLiM on P1 residue 3 only (no vote elsewhere).
-    slim = DataFrame(protein_id = ["P1"], Label_SLiM = ["[NaN,NaN,1.0,NaN]"])
+    # SLiM: motif on P1 residue 3, 0 on the other disordered residues; P2 has
+    # no motif (0 on its disordered residues).
+    slim = DataFrame(protein_id = ["P1", "P2"],
+        Label_SLiM = ["[NaN,0.0,1.0,0.0]", "[NaN,0.0,0.0]"])
 
     result = build_final_labels_table(dataset, uniprot, aggregated, nmr, slim)
     table = result.table
@@ -70,25 +72,26 @@ end
     @test table.protein_disprot_id == ["DP1", "DP2"]
 
     # P1 residue 2: disordered in DisProt, ordered for NMR (d = 0.5); binding
-    # DisProt 0, UniProt 1, PDB 0.5 -> 0.5. Residue 3: d = 1; DisProt 0,
+    # DisProt 0, UniProt 1, PDB 0.5, SLiM 0 -> 1.5/4. Residue 3: d = 1; DisProt 0,
     # UniProt 0, PDB 0, NMR 1, SLiM 1 -> 2/5. Residue 4: d = 1; DisProt 1,
-    # UniProt 0, NMR 1 -> 2/3.
+    # UniProt 0, NMR 1, SLiM 0 -> 2/4.
     @test _parse_label_vector(table.Label_aggregate_all_disorder[1]) ==
           [0.0, 0.5, 1.0, 1.0]
     @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[1]),
-        [NaN, 0.5, 0.4, 0.667])
-    @test _parse_label_vector(table.Label_aggregate_all[1]) == [0.0, 1.0, 1.4, 1.667]
+        [NaN, 0.375, 0.4, 0.5])
+    @test _parse_label_vector(table.Label_aggregate_all[1]) == [0.0, 0.875, 1.4, 1.5]
 
-    # P2: DisProt only (no UniProt site, no PDB, NMR without covered residue).
-    @test _parse_label_vector(table.Label_aggregate_all[2]) == [0.0, 1.0, 2.0]
+    # P2: DisProt and SLiM 0 (no motif): the DisProt binding residue drops to 1/2.
+    @test _parse_label_vector(table.Label_aggregate_all[2]) == [0.0, 1.0, 1.5]
 
     sources = result.sources
     @test sources.sources == ["disprot;uniprot;pdb;chemical_shift;slim", "disprot"]
     @test sources.n_disordered == [3, 2]
     @test sources.n_partial_disorder == [1, 0]
     @test sources.n_nmr_only_disorder == [0, 0]
-    @test sources.n_3_sources == [2, 0]
-    @test sources.n_4_sources == [0, 0]
+    @test sources.n_2_sources == [0, 2]
+    @test sources.n_3_sources == [0, 0]
+    @test sources.n_4_sources == [2, 0]
     @test sources.n_5_sources == [1, 0]
-    @test sources.n_1_source == [0, 2]
+    @test sources.n_1_source == [0, 0]
 end

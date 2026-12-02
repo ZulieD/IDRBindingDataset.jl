@@ -92,6 +92,7 @@ export PDB_CONTACT_MIN_MAPPING_IDENTITY
 export read_pdb_quality_table
 export build_pdb_contacts_table
 export PDB_LABEL_MAX_RESOLUTION
+export PDB_DUPLICATE_MIN_OVERLAP
 export build_aggregated_labels_table
 export BMRB_API_URL
 export fetch_bmrb_uniprot_mapping

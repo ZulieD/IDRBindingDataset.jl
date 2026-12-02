@@ -51,6 +51,9 @@ end
         identity = [1.0, 0.95, 1.0, 1.0, NaN],
         mismatch_positions = Union{Missing, String}[
             missing, missing, missing, missing, missing],
+        # Different partners: 1aaa and 2bbb are not duplicates.
+        partner_sequences = Union{Missing, String}[
+            "PEPTIDEKLMNQRST", "WWYYWWYYWWYY", missing, "GGHHGGHHGGHH", missing],
         # 1aaa: contacts on 1 (ordered, ignored) and 4; 2bbb: no contact.
         resolved_positions = ["1-4", "3-6", "1-6", "1-6", missing],
         contact_positions = ["1;4", missing, missing, "5", missing])
@@ -109,4 +112,56 @@ end
     with_homomers = build_aggregated_labels_table(dataset, uniprot, contacts;
         keep_pdb_without_partner = true, max_resolution = 10.0).table
     @test only(with_homomers.n_pdb) == 4
+end
+
+@testitem "Partner sets and duplicate PDB entries" begin
+    using Test
+    using IDRBindingDataset: _same_partners
+
+    full = "MKTAYIAKQRQISFVKSHFSRQ"
+    partial = "AYIAKQRQISFV"              # same chain, partially observed
+    @test _same_partners([full], [partial])
+    @test _same_partners([partial, "acgtacgt"], ["acgtacgt", full])
+    @test !_same_partners([full], [full, "acgtacgt"])    # extra partner
+    @test !_same_partners([full], ["WWWWWWWWWWWW"])
+    @test _same_partners(String[], String[])
+end
+
+@testitem "Duplicate PDB entries are counted once" begin
+    using Test
+    using IDRBindingDataset.DataFrames
+    using IDRBindingDataset: build_aggregated_labels_table, _parse_label_vector
+
+    dataset = DataFrame(protein_id = ["P1"], protein_disprot_id = ["DP1"],
+        residue_labels = ["0111111111"])
+    uniprot = DataFrame(protein_id = ["P1"],
+        residues_binding_in_uniprot = Union{Missing, String}[missing])
+    partner = "PEPTIDEKLMNQRSTVWY"
+    contacts = DataFrame(protein_disprot_id = fill("DP1", 5),
+        protein_id = fill("P1", 5), PDB = ["1aaa", "2bbb", "3ccc", "4ddd", "5eee"],
+        status = fill("ok", 5), quality_category = fill("resolved", 5),
+        resolution = [2.5, 1.5, 2.0, 2.0, 2.0], identity = fill(1.0, 5),
+        mismatch_positions = Union{Missing, String}[missing, missing, missing,
+            missing, missing],
+        # 1aaa and 2bbb: same partner (2bbb partially observed), same region 2-8:
+        # 2bbb has the better resolution. 3ccc: same partner, region 2-6 inside 2-8.
+        # 4ddd: same partner, other region (9-10: no overlap). 5eee: other partner.
+        partner_sequences = [partner, partner[3:15], partner, partner, "WWYYWWYYWWYY"],
+        resolved_positions = ["2-8", "2-8", "2-6", "9-10", "2-10"],
+        contact_positions = ["3-4", "3-4", "3", "9", "8"])
+
+    result = build_aggregated_labels_table(dataset, uniprot, contacts)
+    log = result.pdb_log
+    @test log.reason == ["duplicate", "used", "duplicate", "used", "used"]
+    @test log.duplicate_of[1] == "2bbb"
+    @test log.duplicate_of[3] == "2bbb"
+    @test ismissing(log.duplicate_of[2]) && ismissing(log.duplicate_of[5])
+    @test only(result.table.pdb_ids) == "2BBB;4DDD;5EEE"
+    # 2-8: 2bbb and 5eee; 9-10: 4ddd and 5eee.
+    @test _parse_label_vector(only(result.table.pdb_N)) == [0, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+
+    all_entries = build_aggregated_labels_table(dataset, uniprot, contacts;
+        remove_duplicates = false)
+    @test all(all_entries.pdb_log.used)
+    @test only(all_entries.table.n_pdb) == 5
 end

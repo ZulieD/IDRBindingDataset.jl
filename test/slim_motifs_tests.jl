@@ -47,7 +47,8 @@ end
     @test p1.slim_positions == "6-14"
     label = _parse_label_vector(p1.Label_SLiM)
     @test all(==(1.0), label[6:14])
-    @test all(isnan, label[[1:5; 15:18]])
+    @test label[5] == 0.0                       # disordered, no motif
+    @test all(isnan, label[[1:4; 15:18]])       # ordered
 
     # An instance on ordered residues (2-4), or straddling the border (3-6), is not used.
     for (start, stop) in (("2", "4"), ("3", "6"))
@@ -62,7 +63,7 @@ end
     # P2: instance outside the sequence (1-9 on 4 residues) is ignored.
     p2 = table[2, :]
     @test p2.n_instances == 0 && ismissing(p2.slim_positions)
-    @test all(isnan, _parse_label_vector(p2.Label_SLiM))
+    @test isequal(_parse_label_vector(p2.Label_SLiM), [NaN, NaN, 0.0, 0.0])
 
     # max_probability skips permissive classes; elm_types selects class types.
     strict = build_slim_labels_table(dataset, elm_instances, elm_index;

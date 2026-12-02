@@ -11,6 +11,7 @@ using Plots
 using IDRBindingDataset:
                          BINDING_REGION_FLANK,
                          PDB_CONTACT_MIN_MAPPING_IDENTITY,
+                         PDB_DUPLICATE_MIN_OVERLAP,
                          PDB_LABEL_MAX_RESOLUTION,
                          _AGGREGATED_LABELS_COLUMN_DEFINITIONS,
                          _parse_label_vector,
@@ -52,14 +53,18 @@ PDB entries are filtered here: status (`ok`, plus homo-oligomers with
 `--keep_pdb_without_partner`) and quality (`--max_resolution`,
 `--drop_no_resolution`, `--drop_no_info`) and PDB/UniProt sequence identity
 (`--min_identity` overall, and no mutation on the DisProt binding region ±
-`--binding_flank` residues; other mutated residues are not counted). PDB contacts are only counted on DisProt disordered
+`--binding_flank` residues; other mutated residues are not counted). Redundant
+PDB entries (same partner chains in contact and observed regions overlapping by
+at least `--duplicate_min_overlap` of the smaller one) are counted once: the
+entry with the most observed residues, then the best resolution
+(`--keep_duplicates` to count them all). PDB contacts are only counted on DisProt disordered
 residues (labels `1`/`2`).
 
 Run from repository root:
   julia scripts/20_aggregated_labels.jl
 
 Complete example:
-  julia scripts/20_aggregated_labels.jl --dataset_path data/dataset/cluster_dataset_labels.csv.gz --uniprot_binding_sites_path data/derived/uniprot_binding_sites/uniprot_binding_sites.csv.gz --pdb_contacts_path data/derived/pdb_contacts/pdb_contacts.csv.gz --max_resolution 5.0 --min_identity 0.95 --binding_flank 3 --plot_dir data/scratch/plots/aggregated_labels --output_dir data/derived/aggregated_labels
+  julia scripts/20_aggregated_labels.jl --dataset_path data/dataset/cluster_dataset_labels.csv.gz --uniprot_binding_sites_path data/derived/uniprot_binding_sites/uniprot_binding_sites.csv.gz --pdb_contacts_path data/derived/pdb_contacts/pdb_contacts.csv.gz --max_resolution 5.0 --min_identity 0.95 --binding_flank 3 --duplicate_min_overlap 0.5 --plot_dir data/scratch/plots/aggregated_labels --output_dir data/derived/aggregated_labels
 
 The script activates and instantiates `scripts/Project.toml` internally.
 """,
@@ -92,6 +97,13 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "Do not use PDB entries whose PDB/UniProt sequence identity is below this value."
         arg_type = Float64
         default = PDB_CONTACT_MIN_MAPPING_IDENTITY
+        "--keep_duplicates"
+        help = "Count every PDB entry, even those with the same partner and overlapping region."
+        action = :store_true
+        "--duplicate_min_overlap"
+        help = "Overlap of observed regions (fraction of the smaller one) for two entries with the same partner to be duplicates."
+        arg_type = Float64
+        default = PDB_DUPLICATE_MIN_OVERLAP
         "--binding_flank"
         help = "Do not use PDB entries with a mutated residue on DisProt binding residues extended by this many residues on each side."
         arg_type = Int
@@ -120,6 +132,8 @@ The script activates and instantiates `scripts/Project.toml` internally.
         keep_pdb_without_partner = parsed["keep_pdb_without_partner"],
         min_identity = Float64(parsed["min_identity"]),
         binding_flank = parsed["binding_flank"],
+        remove_duplicates = !parsed["keep_duplicates"],
+        duplicate_min_overlap = parsed["duplicate_min_overlap"],
         plot_dir = isempty(parsed["plot_dir"]) ? nothing : normpath(parsed["plot_dir"]),
         output_dir = normpath(parsed["output_dir"])
     )
@@ -169,6 +183,7 @@ function main()
         types = Dict(:protein_disprot_id => String, :protein_id => String,
             :PDB => String, :status => String, :quality_category => String,
             :resolution => Float64, :identity => Float64, :mismatch_positions => String,
+            :partner_sequences => String,
             :resolved_positions => String,
             :contact_positions => String)))
 
@@ -177,7 +192,9 @@ function main()
         keep_no_resolution = options.keep_no_resolution,
         keep_no_info = options.keep_no_info,
         keep_pdb_without_partner = options.keep_pdb_without_partner,
-        min_identity = options.min_identity, binding_flank = options.binding_flank)
+        min_identity = options.min_identity, binding_flank = options.binding_flank,
+        remove_duplicates = options.remove_duplicates,
+        duplicate_min_overlap = options.duplicate_min_overlap)
     table, pdb_log = result.table, result.pdb_log
 
     _write_csv_gz(table, output_path)
@@ -206,7 +223,8 @@ observed (`pdb_N`) and the fraction where it contacts a heteromeric partner
 (`Label_PDB_binding`); contacts are only counted on DisProt disordered
 residues. Combined final labels are computed in a later step.
 `$(DEFAULT_PDB_LOG_FILENAME)` records, for every protein/PDB pair of the
-contacts table, whether it was used and why.
+contacts table, whether it was used and why (`duplicate`: same partner and
+overlapping region as the kept entry `duplicate_of`).
 """,
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "20_aggregated_labels.jl")),
         inputs = ["Dataset" => _relpath_from_repo(options.dataset_path),
@@ -222,9 +240,16 @@ contacts table, whether it was used and why.
             "Use PDB absent from quality table" => options.keep_no_info,
             "Use PDB without heteromeric partner" => options.keep_pdb_without_partner,
             "Minimum PDB/UniProt identity" => options.min_identity,
-            "No mutation on DisProt binding residues ± (residues)" => options.binding_flank],
+            "No mutation on DisProt binding residues ± (residues)" => options.binding_flank,
+            "Remove duplicate PDB entries" => options.remove_duplicates,
+            "Duplicate overlap (fraction of the smaller region)" =>
+                options.duplicate_min_overlap],
         columns = _AGGREGATED_LABELS_COLUMN_DEFINITIONS)
 
+    println("PDB pairs per reason:")
+    for row in eachrow(reason_counts)
+        println("  ", rpad(row.reason, 34), row.n)
+    end
     println("Aggregated labels written to $(output_path) (proteins=$(nrow(table)), PDB pairs used=$(count(pdb_log.used))/$(nrow(pdb_log))).")
     nothing
 end
