@@ -9,8 +9,10 @@ using DataFrames
 # - heteromeric PDB contacts (`pdb_contacts.csv.gz`, script 19).
 #
 # PDB evidence: N = number of used PDB entries where a residue is observed
-# (`pdb_N`), x = number of those where it contacts a partner chain (contacts
-# are only kept on DisProt disordered residues, labels 1 or 2), p_pdb = x / N.
+# (`pdb_N`), x = number of those where it contacts a partner chain, p_pdb = x / N.
+# By default the PDB binding vote is only given on DisProt binding residues
+# (label 2); with `pdb_binding_scope = :disorder` on all DisProt disordered
+# residues (labels 1 or 2).
 # Redundant entries are removed first: two used entries are duplicates when
 # their partners in contact are the same (same partner chain sequences, k-mer
 # test as for homo-chains) and their observed regions of the protein overlap
@@ -175,20 +177,28 @@ end
         uniprot_positions, pdb_rows)
 
 Aggregate one protein. `pdb_rows` are the contacts-table rows of the PDB
-entries kept for this protein. Returns `nothing` when no PDB entry has an
-observed residue.
+entries kept for this protein. The PDB binding vote is given on DisProt binding
+residues (`pdb_binding_scope = :binding`, label `2`) or on all DisProt
+disordered residues (`:disorder`, labels `1`/`2`); other disordered residues
+get `Label_PDB = 1` and no `Label_PDB_binding`. Returns `nothing` when no PDB
+entry has an observed residue.
 """
 function _protein_aggregated_labels_row(
         protein_disprot_id::AbstractString,
         protein_id::AbstractString,
         residue_labels::AbstractVector{<:Integer},
         uniprot_positions::AbstractVector{<:Integer},
-        pdb_rows
+        pdb_rows;
+        pdb_binding_scope::Symbol = :binding
 )
+    pdb_binding_scope in (:binding, :disorder) || throw(ArgumentError(
+        "pdb_binding_scope must be :binding or :disorder, got $(pdb_binding_scope)."))
     n_positions = length(residue_labels)
     disprot = Float64.(residue_labels)
     in_idr = [label in (_RESIDUE_LABEL_DISORDERED, _RESIDUE_LABEL_BINDING)
               for label in residue_labels]
+    in_scope = pdb_binding_scope == :binding ?
+               [label == _RESIDUE_LABEL_BINDING for label in residue_labels] : in_idr
 
     pdb_n, pdb_x = zeros(Int, n_positions), zeros(Int, n_positions)
     used_pdbs = String[]
@@ -200,7 +210,7 @@ function _protein_aggregated_labels_row(
         isempty(resolved) && continue
         contacts = Set(p
         for p in _parse_residue_ranges(row.contact_positions)
-        if 1 <= p <= n_positions && in_idr[p])
+        if 1 <= p <= n_positions && in_scope[p])
         for position in resolved
             pdb_n[position] += 1
             position in contacts && (pdb_x[position] += 1)
@@ -218,6 +228,12 @@ function _protein_aggregated_labels_row(
     pdb_p = [n > 0 ? x / n : NaN for (n, x) in zip(pdb_n, pdb_x)]
     pdb_labels = _source_labels(disprot, in_idr, pdb_n .> 0,
         [isnan(p) ? 0.0 : p for p in pdb_p])
+    # Disordered residues outside the scope: disordered (1), no PDB binding vote.
+    for position in 1:n_positions
+        (in_idr[position] && !in_scope[position] && pdb_n[position] > 0) || continue
+        pdb_labels.label[position] = 1.0
+        pdb_labels.binding[position] = NaN
+    end
     uniprot_labels = _source_labels(disprot, in_idr, fill(has_uniprot, n_positions),
         [Float64(u == 2.0) for u in uniprot])
 
@@ -240,7 +256,8 @@ end
         keep_no_info = true, keep_pdb_without_partner = false,
         min_identity = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank = BINDING_REGION_FLANK, remove_duplicates = true,
-        duplicate_min_overlap = PDB_DUPLICATE_MIN_OVERLAP)
+        duplicate_min_overlap = PDB_DUPLICATE_MIN_OVERLAP,
+        pdb_binding_scope = :binding)
 
 Aggregate DisProt labels, UniProt binding sites (`build_uniprot_binding_sites_table`)
 and PDB contacts (`build_pdb_contacts_table`) into one row per DisProt protein.
@@ -256,7 +273,9 @@ not used; other mismatched residues are not counted. With `remove_duplicates`,
 entries with the same partners in contact and overlapping observed regions are
 counted once (`_remove_duplicate_pdbs`): the one with the most observed
 residues, then the best resolution.
-PDB contacts are only counted on DisProt disordered residues (labels `1`/`2`).
+PDB contacts are only counted on DisProt binding residues (label `2`;
+`pdb_binding_scope = :binding`, default) or on all DisProt disordered residues
+(`:disorder`, labels `1`/`2`).
 
 Only proteins with at least one used PDB entry are returned. Returns
 `(table, pdb_log)` where `pdb_log` gives, for every contacts row, whether the
@@ -275,7 +294,8 @@ function build_aggregated_labels_table(
         min_identity::Real = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank::Integer = BINDING_REGION_FLANK,
         remove_duplicates::Bool = true,
-        duplicate_min_overlap::Real = PDB_DUPLICATE_MIN_OVERLAP
+        duplicate_min_overlap::Real = PDB_DUPLICATE_MIN_OVERLAP,
+        pdb_binding_scope::Symbol = :binding
 )
     _require_columns(dataset, [:protein_id, :protein_disprot_id, :residue_labels], "dataset")
     _require_columns(uniprot_binding_sites, [:protein_id, :residues_binding_in_uniprot],
@@ -341,7 +361,8 @@ function build_aggregated_labels_table(
         end
 
         aggregated = _protein_aggregated_labels_row(protein_disprot_id, protein_id, labels,
-            get(uniprot_by_protein, protein_id, Int[]), kept)
+            get(uniprot_by_protein, protein_id, Int[]), kept;
+            pdb_binding_scope = pdb_binding_scope)
         aggregated === nothing || push!(table, aggregated)
     end
 
@@ -366,9 +387,9 @@ const _AGGREGATED_LABELS_COLUMN_DEFINITIONS = [
     "disprot" => "DisProt residue labels (`0`/`1`/`2`)",
     "uniprot" => "UniProt track: `2` in a binding site, `0` elsewhere, `NaN` if no UniProt annotation",
     "pdb_N" => "number of used PDB entries where the residue is observed",
-    "Label_PDB" => "`0` ordered, `1 + p_pdb` disordered; residues observed in at least one used PDB",
+    "Label_PDB" => "`0` ordered, `1 + p_pdb` on DisProt binding residues (all disordered residues with `--pdb_binding_scope disorder`), `1` on the other disordered residues; residues observed in at least one used PDB",
     "Label_PDB_disorder" => "`0`/`1` DisProt disorder on residues observed in at least one used PDB",
-    "Label_PDB_binding" => "`p_pdb` on disordered residues observed in at least one used PDB: fraction of the `pdb_N` used PDB entries where the residue contacts a heteromeric partner chain",
+    "Label_PDB_binding" => "`p_pdb` on DisProt binding residues (all disordered residues with `--pdb_binding_scope disorder`) observed in at least one used PDB: fraction of the `pdb_N` used PDB entries where the residue contacts a heteromeric partner chain; `NaN` elsewhere",
     "Label_Uniprot" => "`0` ordered, `1` disordered, `2` disordered in a UniProt binding site; `NaN` if no UniProt annotation",
     "Label_Uniprot_disorder" => "`0`/`1` DisProt disorder; `NaN` if no UniProt annotation",
     "Label_Uniprot_binding" => "`0`/`1` UniProt binding site on disordered residues; `NaN` if no UniProt annotation"

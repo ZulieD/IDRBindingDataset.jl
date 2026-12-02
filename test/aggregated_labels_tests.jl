@@ -70,10 +70,21 @@ end
         "disorder_binding")
         @test !(removed in names(table))
     end
+    # Default: PDB binding vote only on DisProt binding residues (5): the contact
+    # of 1aaa on residue 4 (label 1) is not counted; 4 keeps Label_PDB = 1.
     @test isequal(_parse_label_vector(only(table.Label_PDB_binding)),
-        [NaN, NaN, 0.0, 0.5, 0.0, 0.0])
+        [NaN, NaN, NaN, NaN, 0.0, NaN])
     @test isequal(_parse_label_vector(only(table.Label_PDB)),
+        [0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+    # All disordered residues (labels 1/2).
+    disorder_scope = build_aggregated_labels_table(dataset, uniprot, contacts;
+        pdb_binding_scope = :disorder).table
+    @test isequal(_parse_label_vector(only(disorder_scope.Label_PDB_binding)),
+        [NaN, NaN, 0.0, 0.5, 0.0, 0.0])
+    @test isequal(_parse_label_vector(only(disorder_scope.Label_PDB)),
         [0.0, 0.0, 1.0, 1.5, 1.0, 1.0])
+    @test_throws ArgumentError build_aggregated_labels_table(dataset, uniprot, contacts;
+        pdb_binding_scope = :all)
     @test isequal(_parse_label_vector(only(table.Label_Uniprot)),
         [0.0, 0.0, 2.0, 1.0, 1.0, 1.0])
     @test isequal(_parse_label_vector(only(table.Label_Uniprot_binding)),

@@ -57,8 +57,9 @@ PDB entries are filtered here: status (`ok`, plus homo-oligomers with
 PDB entries (same partner chains in contact and observed regions overlapping by
 at least `--duplicate_min_overlap` of the smaller one) are counted once: the
 entry with the most observed residues, then the best resolution
-(`--keep_duplicates` to count them all). PDB contacts are only counted on DisProt disordered
-residues (labels `1`/`2`).
+(`--keep_duplicates` to count them all). PDB contacts only give a binding vote
+on DisProt binding residues (label `2`; `--pdb_binding_scope disorder` for all
+DisProt disordered residues, labels `1`/`2`).
 
 Run from repository root:
   julia scripts/20_aggregated_labels.jl
@@ -97,6 +98,11 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "Do not use PDB entries whose PDB/UniProt sequence identity is below this value."
         arg_type = Float64
         default = PDB_CONTACT_MIN_MAPPING_IDENTITY
+        "--pdb_binding_scope"
+        help = "Residues where PDB contacts give a binding vote: `binding` (DisProt label 2) or `disorder` (DisProt labels 1 and 2)."
+        arg_type = String
+        default = "binding"
+        range_tester = in(("binding", "disorder"))
         "--keep_duplicates"
         help = "Count every PDB entry, even those with the same partner and overlapping region."
         action = :store_true
@@ -133,6 +139,7 @@ The script activates and instantiates `scripts/Project.toml` internally.
         min_identity = Float64(parsed["min_identity"]),
         binding_flank = parsed["binding_flank"],
         remove_duplicates = !parsed["keep_duplicates"],
+        pdb_binding_scope = Symbol(parsed["pdb_binding_scope"]),
         duplicate_min_overlap = parsed["duplicate_min_overlap"],
         plot_dir = isempty(parsed["plot_dir"]) ? nothing : normpath(parsed["plot_dir"]),
         output_dir = normpath(parsed["output_dir"])
@@ -194,7 +201,8 @@ function main()
         keep_pdb_without_partner = options.keep_pdb_without_partner,
         min_identity = options.min_identity, binding_flank = options.binding_flank,
         remove_duplicates = options.remove_duplicates,
-        duplicate_min_overlap = options.duplicate_min_overlap)
+        duplicate_min_overlap = options.duplicate_min_overlap,
+        pdb_binding_scope = options.pdb_binding_scope)
     table, pdb_log = result.table, result.pdb_log
 
     _write_csv_gz(table, output_path)
@@ -220,8 +228,9 @@ One row per DisProt protein with at least one used PDB entry. Each vector column
 has one value per residue of the UniProt sequence (`NaN` = not covered).
 PDB evidence counts, for each residue, the used PDB entries where it is
 observed (`pdb_N`) and the fraction where it contacts a heteromeric partner
-(`Label_PDB_binding`); contacts are only counted on DisProt disordered
-residues. Combined final labels are computed in a later step.
+(`Label_PDB_binding`); contacts only give a binding vote on
+$(options.pdb_binding_scope == :binding ? "DisProt binding residues (label `2`)" :
+  "DisProt disordered residues (labels `1`/`2`)"). Combined final labels are computed in a later step.
 `$(DEFAULT_PDB_LOG_FILENAME)` records, for every protein/PDB pair of the
 contacts table, whether it was used and why (`duplicate`: same partner and
 overlapping region as the kept entry `duplicate_of`).
@@ -242,6 +251,10 @@ overlapping region as the kept entry `duplicate_of`).
             "Minimum PDB/UniProt identity" => options.min_identity,
             "No mutation on DisProt binding residues ± (residues)" => options.binding_flank,
             "Remove duplicate PDB entries" => options.remove_duplicates,
+            "PDB binding vote on" =>
+                options.pdb_binding_scope == :binding ?
+                "DisProt binding residues (label 2)" :
+                "DisProt disordered residues (labels 1/2)",
             "Duplicate overlap (fraction of the smaller region)" =>
                 options.duplicate_min_overlap],
         columns = _AGGREGATED_LABELS_COLUMN_DEFINITIONS)
