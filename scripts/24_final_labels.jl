@@ -163,8 +163,8 @@ residue and `x` the sum of their binding votes: DisProt (`1` if labelled binding
 site, when the protein has UniProt binding sites), PDB (`Label_PDB_binding`,
 fraction of used PDB entries in contact with a heteromeric partner), chemical
 shift (`Label_chemical_shift_binding`, fraction of free/bound pairs calling the
-residue binding) and SLiM (`Label_SLiM`, `1` on ELM motif residues, `0` on the
-other DisProt disordered residues). Each covering source weighs the same (`1/5` when all five cover the
+residue binding) and SLiM (`Label_SLiM`, confidence of the ELM motif covering
+the residue, `0` on the other DisProt disordered residues). Each covering source weighs the same (`1/5` when all five cover the
 residue). `Label_aggregate_all = d + b` in `[0, 2]`; residues with
 `d = 0` get `0`. `$(DEFAULT_SOURCES_FILENAME)` lists, per protein, the sources
 available, DisProt/NMR disorder disagreements and how many disordered residues

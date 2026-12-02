@@ -17,8 +17,8 @@ using DataFrames
 #     the residue contacts a heteromeric partner; DisProt disordered residues),
 #   - chemical shift: `Label_chemical_shift_binding` of script 22 (fraction of
 #     free/bound pairs calling the residue binding; NMR disordered residues),
-#   - SLiM: `Label_SLiM` of script 23 (1 on ELM motif residues, 0 on the other
-#     DisProt disordered residues).
+#   - SLiM: `Label_SLiM` of script 23 (confidence of the ELM motif covering the
+#     residue, in [0, 1]; 0 on the other DisProt disordered residues).
 # Final label = d + b in [0, 2]: 0 ordered, 1 disordered, 2 disordered binding.
 # Residues ordered for every disorder source (d = 0) get 0 and no binding value.
 # ---------------------------------------------------------------------------
@@ -192,7 +192,8 @@ function build_final_labels_table(
 
         covered = [binding !== nothing && any(!isnan, binding) for binding in bindings]
         # SLiM (last source) covers every disordered residue: listed when a motif is found.
-        covered[end] = bindings[end] !== nothing && any(==(1.0), bindings[end])
+        covered[end] = bindings[end] !== nothing &&
+                       any(v -> !isnan(v) && v > 0, bindings[end])
         # Chemical shifts (third binding source) also cover NMR disorder.
         covered[3] |= nmr_disorder !== nothing && any(!isnan, nmr_disorder)
         available = vcat(["disprot"],

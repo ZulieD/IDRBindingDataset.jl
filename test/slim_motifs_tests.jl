@@ -2,19 +2,27 @@ using TestItems
 
 @testitem "ELM regex matches inside DisProt binding regions" begin
     using Test
-    using IDRBindingDataset: _regex_matches_in_region, _elm_type
+    using IDRBindingDataset: _regex_matches_in_region, _elm_type, _region_length,
+                             _chance_match_confidence
 
     @test _elm_type("LIG_SH3_3") == "LIG"
     @test _elm_type("DOC_MAPK_1") == "DOC"
 
     sequence = "MAPPLPPKAAPPLPPK"
-    classes = ["LIG_SH3_test" => r"P..P", "LIG_Nterm" => r"^MA"]
+    classes = [(identifier = "LIG_SH3_test", regex = r"P..P", probability = 0.01),
+        (identifier = "LIG_Nterm", regex = r"^MA", probability = NaN)]
     in_region = [i in 2:8 for i in 1:length(sequence)]
     # P..P at 3-6 and 4-7 (overlapping) are inside 2-8; 11-14 and 12-15 are
     # outside; ^MA (1-2) starts before the region.
     @test _regex_matches_in_region(sequence, classes, in_region) ==
           [("LIG_SH3_test", 3, 6), ("LIG_SH3_test", 4, 7)]
     @test isempty(_regex_matches_in_region(sequence, classes, falses(length(sequence))))
+
+    @test _region_length(in_region, 5) == 7
+    @test _region_length(in_region, 1) == 0
+    @test _chance_match_confidence(0.01, 50) ≈ exp(-0.5)
+    @test _chance_match_confidence(NaN, 50) == 1.0
+    @test _chance_match_confidence(0.0001, 10) > _chance_match_confidence(0.01, 10)
 end
 
 @testitem "SLiM labels from ELM instances and regexes" begin
@@ -43,10 +51,13 @@ end
     # Instances: DOC_rare 6-8 kept (disordered residues 5-14); LIG_test false positive and MOD_test (type
     # not selected) removed. Regex: LIG_test at 9-14; MOD "AA" not used.
     @test p1.instances == "DOC_rare:6-8"
-    @test p1.regex_matches == "LIG_test:9-14"
+    # Regex confidence exp(-0.001 * 6) in the binding region 9-14 (6 residues).
+    weight = round(exp(-0.001 * 6); digits = 3)
+    @test p1.regex_matches == "LIG_test:9-14=$(weight)"
     @test p1.slim_positions == "6-14"
     label = _parse_label_vector(p1.Label_SLiM)
-    @test all(==(1.0), label[6:14])
+    @test all(==(1.0), label[6:8])              # instance
+    @test all(==(weight), label[9:14])          # regex match
     @test label[5] == 0.0                       # disordered, no motif
     @test all(isnan, label[[1:4; 15:18]])       # ordered
 
@@ -58,6 +69,7 @@ end
             logger = _ -> nothing)
         @test result.n_instances[1] == 0
         @test result.slim_positions[1] == "9-14"
+        @test result.regex_matches[1] == "LIG_test:9-14=$(weight)"
     end
 
     # P2: instance outside the sequence (1-9 on 4 residues) is ignored.
@@ -73,4 +85,16 @@ end
         elm_types = ("MOD",), logger = _ -> nothing)
     @test with_mod.instances[1] == "MOD_test:5-8"
     @test with_mod.n_regex_matches[1] == 0          # no "AA" in the binding region
+
+    # Without weighting, a regex match counts 1.
+    unweighted = build_slim_labels_table(dataset, elm_instances, elm_index;
+        weight_by_probability = false, logger = _ -> nothing)
+    @test all(==(1.0), _parse_label_vector(unweighted.Label_SLiM[1])[9:14])
+
+    # A permissive class (high probability) in the same region counts less.
+    permissive = copy(elm_index)
+    permissive.Probability[1] = "0.2"
+    low = build_slim_labels_table(dataset, elm_instances, permissive;
+        logger = _ -> nothing)
+    @test _parse_label_vector(low.Label_SLiM[1])[9] == round(exp(-0.2 * 6); digits = 3)
 end
