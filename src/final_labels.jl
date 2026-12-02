@@ -14,11 +14,11 @@ using DataFrames
 #   - UniProt: covers the protein when it has binding sites (script 18);
 #     1 inside a binding site, else 0,
 #   - PDB: `Label_PDB_binding` of script 20 (fraction of used PDB entries where
-#     the residue contacts a heteromeric partner; DisProt disordered residues),
+#     the residue contacts a heteromeric partner; DisProt binding residues),
 #   - chemical shift: `Label_chemical_shift_binding` of script 22 (fraction of
 #     free/bound pairs calling the residue binding; NMR disordered residues),
 #   - SLiM: `Label_SLiM` of script 23 (confidence of the ELM motif covering the
-#     residue, in [0, 1]; 0 on the other DisProt disordered residues).
+#     residue, in [0, 1]; 0 on the other DisProt binding residues).
 # Final label = d + b in [0, 2]: 0 ordered, 1 disordered, 2 disordered binding.
 # Residues ordered for every disorder source (d = 0) get 0 and no binding value.
 # ---------------------------------------------------------------------------

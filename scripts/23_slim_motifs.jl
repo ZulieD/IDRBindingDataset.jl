@@ -41,14 +41,13 @@ function parse_command_line(args)
         description = """
 Short linear motif (SLiM) evidence from ELM for each dataset protein, keyed by
 `protein_disprot_id` and `protein_id`. `Label_SLiM` is the confidence of the
-best motif covering a residue: 1 for an annotated ELM instance of the protein
-lying entirely in DisProt disordered residues (labels 1/2); exp(-P * L) for a
-match of an ELM class regex lying entirely in a DisProt binding region
-(labels 2), with P the chance-match probability of the class (elms_index
+best motif covering a residue, both kinds of motif lying entirely in a DisProt
+binding region (label 2): 1 for an annotated ELM instance of the protein;
+exp(-P * L) for a match of an ELM class regex, with P the chance-match probability of the class (elms_index
 `Probability`) and L the length of the binding region searched (Poisson
 probability of no chance match), so permissive regexes count less
-(`--no_probability_weighting`: 1). `0` on the other DisProt disordered residues
-(no motif found); `NaN` on ordered residues.
+(`--no_probability_weighting`: 1). `0` on the other DisProt binding residues
+(no motif found); `NaN` elsewhere (only binding regions are considered).
 No disorder information. Used as the fifth source of 24_final_labels.jl.
 
 Input: ELM `instances.tsv` and `elms_index.tsv` downloaded by
@@ -144,12 +143,11 @@ function main()
         description = """
 One row per dataset protein. `Label_SLiM` has one value per residue of the
 UniProt sequence: confidence of the best motif covering the residue, `1` for an
-annotated ELM instance of the protein (`InstanceLogic` not excluded) lying
-entirely in DisProt disordered residues (labels `1`/`2`), `exp(-P * L)` for a
-match of an ELM class regex lying entirely in a DisProt binding region (labels
-`2`; `P` the class `Probability`, `L` the length of the binding region
+annotated ELM instance of the protein (`InstanceLogic` not excluded),
+`exp(-P * L)` for a match of an ELM class regex, both lying entirely in a
+DisProt binding region (label `2`; `P` the class `Probability`, `L` the length of the binding region
 searched$(options.weight_by_probability ? "" : "; weighting disabled: `1`")); `0` on the other DisProt
-disordered residues (no motif found); `NaN` on ordered residues. Only ELM
+binding residues (no motif found); `NaN` elsewhere. Only ELM
 classes of types $(join(options.elm_types, ", ")) are used. There is no disorder
 information in this source. ELM-derived data: kept in scratch, not versioned.
 """,
@@ -158,7 +156,7 @@ information in this source. ELM-derived data: kept in scratch, not versioned.
             "ELM instances" => _relpath_from_repo(options.instances_path),
             "ELM classes index" => _relpath_from_repo(options.elms_index_path)],
         outputs = [DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) proteins",
-            "Proteins with an annotated ELM instance in disordered residues" =>
+            "Proteins with an annotated ELM instance in a binding region" =>
                 with_instances,
             "Proteins with a regex match in a DisProt binding region" => with_matches,
             "Proteins with at least one SLiM residue" => with_slim,

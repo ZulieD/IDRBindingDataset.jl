@@ -59,7 +59,7 @@ end
         Label_chemical_shift_disorder = ["[NaN,0.0,1.0,1.0]", "[NaN,NaN,NaN]"],
         Label_chemical_shift_binding = ["[NaN,NaN,1.0,1.0]", "[NaN,NaN,NaN]"])
 
-    # SLiM: motif on P1 residue 3, 0 on the other disordered residues; P2 has
+    # SLiM (synthetic input): motif on P1 residue 3, 0 on residues 2 and 4; P2 has
     # no motif (0 on its disordered residues).
     slim = DataFrame(protein_id = ["P1", "P2"],
         Label_SLiM = ["[NaN,0.0,1.0,0.0]", "[NaN,0.0,0.0]"])

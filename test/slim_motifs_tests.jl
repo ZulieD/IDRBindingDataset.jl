@@ -30,16 +30,17 @@ end
     using IDRBindingDataset.DataFrames
     using IDRBindingDataset: build_slim_labels_table, _parse_label_vector
 
-    # P1: binding region 9-14 contains "RPLPPL" (LIG regex R.LP.L at 9-14).
+    # P1: disordered 5-15, binding region 9-15 (7 residues) contains "RPLPPL"
+    # (LIG regex R.LP.L at 9-14).
     dataset = DataFrame(protein_id = ["P1", "P2"], protein_disprot_id = ["DP1", "DP2"],
         sequence = ["MKTAYIAKRPLPPLAAAA", "MAAA"],
-        residue_labels = ["000011112222220000", "0011"])
+        residue_labels = ["000011112222222000", "0011"])
     elm_index = DataFrame(ELMIdentifier = ["LIG_test", "MOD_test", "DOC_rare"],
         Regex = ["R.LP.L", "AA", "WWWW"], Probability = ["0.001", "0.1", "0.2"])
     elm_instances = DataFrame(
         ELMIdentifier = ["DOC_rare", "LIG_test", "MOD_test", "LIG_test"],
         Primary_Acc = ["P1", "P1", "P1", "P2"], Accessions = ["P1", "P1", "P1", "P2 Q9"],
-        Start = ["6", "16", "5", "1"], End = ["8", "17", "8", "9"],
+        Start = ["11", "16", "9", "1"], End = ["13", "17", "12", "9"],
         InstanceLogic = ["true positive", "false positive", "true positive",
             "true positive"])
 
@@ -48,34 +49,34 @@ end
     @test names(table) == ["protein_disprot_id", "protein_id", "n_instances", "instances",
         "n_regex_matches", "regex_matches", "slim_positions", "Label_SLiM"]
     p1 = table[1, :]
-    # Instances: DOC_rare 6-8 kept (disordered residues 5-14); LIG_test false positive and MOD_test (type
-    # not selected) removed. Regex: LIG_test at 9-14; MOD "AA" not used.
-    @test p1.instances == "DOC_rare:6-8"
-    # Regex confidence exp(-0.001 * 6) in the binding region 9-14 (6 residues).
-    weight = round(exp(-0.001 * 6); digits = 3)
+    # Instances: DOC_rare 11-13 kept (binding region); LIG_test false positive and
+    # MOD_test (type not selected) removed. Regex: LIG_test at 9-14; MOD "AA" not used.
+    @test p1.instances == "DOC_rare:11-13"
+    # Regex confidence exp(-0.001 * 7) in the binding region 9-15 (7 residues).
+    weight = round(exp(-0.001 * 7); digits = 3)
     @test p1.regex_matches == "LIG_test:9-14=$(weight)"
-    @test p1.slim_positions == "6-14"
+    @test p1.slim_positions == "9-14"
     label = _parse_label_vector(p1.Label_SLiM)
-    @test all(==(1.0), label[6:8])              # instance
-    @test all(==(weight), label[9:14])          # regex match
-    @test label[5] == 0.0                       # disordered, no motif
-    @test all(isnan, label[[1:4; 15:18]])       # ordered
+    @test all(==(1.0), label[11:13])            # instance
+    @test all(==(weight), label[[9, 10, 14]])   # regex match only
+    @test label[15] == 0.0                      # binding residue, no motif
+    @test all(isnan, label[[1:8; 16:18]])       # outside the binding region
 
-    # An instance on ordered residues (2-4), or straddling the border (3-6), is not used.
-    for (start, stop) in (("2", "4"), ("3", "6"))
-        ordered = copy(elm_instances)
-        ordered.Start[1], ordered.End[1] = start, stop
-        result = build_slim_labels_table(dataset, ordered, elm_index;
+    # Instances outside the binding region (disordered 6-8, ordered 2-4) or
+    # straddling its border (7-10) are not used.
+    for (start, stop) in (("6", "8"), ("2", "4"), ("7", "10"))
+        outside = copy(elm_instances)
+        outside.Start[1], outside.End[1] = start, stop
+        result = build_slim_labels_table(dataset, outside, elm_index;
             logger = _ -> nothing)
         @test result.n_instances[1] == 0
         @test result.slim_positions[1] == "9-14"
-        @test result.regex_matches[1] == "LIG_test:9-14=$(weight)"
     end
 
-    # P2: instance outside the sequence (1-9 on 4 residues) is ignored.
+    # P2: no binding region (instance 1-9 is also outside the sequence).
     p2 = table[2, :]
     @test p2.n_instances == 0 && ismissing(p2.slim_positions)
-    @test isequal(_parse_label_vector(p2.Label_SLiM), [NaN, NaN, 0.0, 0.0])
+    @test all(isnan, _parse_label_vector(p2.Label_SLiM))
 
     # max_probability skips permissive classes; elm_types selects class types.
     strict = build_slim_labels_table(dataset, elm_instances, elm_index;
@@ -83,8 +84,8 @@ end
     @test strict.n_regex_matches[1] == 0
     with_mod = build_slim_labels_table(dataset, elm_instances, elm_index;
         elm_types = ("MOD",), logger = _ -> nothing)
-    @test with_mod.instances[1] == "MOD_test:5-8"
-    @test with_mod.n_regex_matches[1] == 0          # no "AA" in the binding region
+    @test with_mod.instances[1] == "MOD_test:9-12"
+    @test with_mod.n_regex_matches[1] == 0          # "AA" (15-16) leaves the region
 
     # Without weighting, a regex match counts 1.
     unweighted = build_slim_labels_table(dataset, elm_instances, elm_index;
@@ -96,5 +97,5 @@ end
     permissive.Probability[1] = "0.2"
     low = build_slim_labels_table(dataset, elm_instances, permissive;
         logger = _ -> nothing)
-    @test _parse_label_vector(low.Label_SLiM[1])[9] == round(exp(-0.2 * 6); digits = 3)
+    @test _parse_label_vector(low.Label_SLiM[1])[9] == round(exp(-0.2 * 7); digits = 3)
 end

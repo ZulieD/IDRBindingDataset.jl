@@ -5,16 +5,15 @@ using DataFrames
 # Acids Res 52:D442; http://elm.eu.org), downloaded by 11_download_elm.jl.
 #
 # Per residue, Label_SLiM is the confidence of the best motif covering it:
-#   - 1 for an annotated ELM instance of the protein lying entirely in DisProt
-#     disordered residues (labels 1/2); instances on ordered residues are
-#     not binding sites of interest here,
+#   - 1 for an annotated ELM instance of the protein lying entirely in a
+#     DisProt binding region (residues labelled 2),
 #   - exp(-P * L) for a match of an ELM class regex lying entirely in a DisProt
 #     binding region (residues labelled 2), with P the ELM `Probability` of the
 #     class (chance match per position) and L the length of the binding region
 #     searched: the Poisson probability of no chance match of that class in the
 #     region. Permissive regexes (high P) in long regions count less,
-# 0 on the other DisProt disordered residues (labels 1/2: no motif found) and
-# NaN on ordered residues (not considered). Only the ELM classes of the
+# 0 on the other DisProt binding residues (label 2: no motif found) and NaN on
+# all other residues (not considered: only DisProt binding regions are used). Only the ELM classes of the
 # selected types are used (default: LIG ligand, DOC docking, DEG degron).
 # There is no disorder information in this source.
 # ---------------------------------------------------------------------------
@@ -133,16 +132,15 @@ _chance_match_confidence(probability::Real, region_length::Integer)::Float64 = i
         logger = println)
 
 SLiM evidence per dataset protein from ELM: annotated instances of the protein
-(`InstanceLogic` not excluded) lying entirely in DisProt disordered residues
-(labels `1`/`2`) and matches of the ELM class regexes entirely
-inside DisProt binding regions (labels `2`), restricted to the ELM class types
-`elm_types`.
+(`InstanceLogic` not excluded) and matches of the ELM class regexes, both lying
+entirely inside DisProt binding regions (label `2`), restricted to the ELM
+class types `elm_types`.
 
 Returns one row per dataset protein with `n_instances`, `instances`,
 `n_regex_matches`, `regex_matches` (`ELMIdentifier:start-end`, `;`-separated),
 `slim_positions` (ranges) and `Label_SLiM` (one value per UniProt residue:
 confidence of the best motif covering the residue, `0` on the other DisProt
-disordered residues, `NaN` on ordered residues). An instance has confidence
+binding residues, `NaN` elsewhere). An instance has confidence
 `1`; a regex match has `exp(-P * L)` (`_chance_match_confidence`: `P` the ELM
 class `Probability`, `L` the length of the binding region searched), or `1`
 with `weight_by_probability = false`.
@@ -190,14 +188,13 @@ function build_slim_labels_table(dataset::AbstractDataFrame,
         length(residue_labels) == n_positions || throw(DimensionMismatch(
             "$(protein_id): $(length(residue_labels)) residue labels for $(n_positions) residues."))
 
-        # Instances count only when entirely in DisProt disordered residues.
-        in_disorder = [label in (_RESIDUE_LABEL_DISORDERED, _RESIDUE_LABEL_BINDING)
-                       for label in residue_labels]
+        # Only DisProt binding regions (label 2) are considered: instances and
+        # regex matches must lie entirely in them.
+        in_binding = [label == _RESIDUE_LABEL_BINDING for label in residue_labels]
         protein_instances = sort!([hit
                                    for hit in get(instances_by_protein, protein_id, [])
                                    if 1 <= hit[2] <= hit[3] <= n_positions &&
-            all(view(in_disorder, hit[2]:hit[3]))])
-        in_binding = [label == _RESIDUE_LABEL_BINDING for label in residue_labels]
+            all(view(in_binding, hit[2]:hit[3]))])
         regex_hits = sort!(_regex_matches_in_region(sequence, classes, in_binding);
             by = hit -> (hit[2], hit[3], hit[1]))
 
@@ -208,9 +205,9 @@ function build_slim_labels_table(dataset::AbstractDataFrame,
                              _region_length(in_binding, start)) : 1.0
                          for (id, start, _) in regex_hits]
 
-        # Best confidence per residue; 0 on disordered residues without motif,
-        # NaN on ordered residues.
-        label = [disordered ? 0.0 : NaN for disordered in in_disorder]
+        # Best confidence per residue; 0 on binding residues without motif,
+        # NaN elsewhere.
+        label = [binding ? 0.0 : NaN for binding in in_binding]
         for (weight, (_, start, stop)) in zip(
             vcat(ones(length(protein_instances)), regex_weights),
             vcat(protein_instances, regex_hits))
@@ -236,10 +233,10 @@ Data dictionary of the table returned by `build_slim_labels_table`.
 const _SLIM_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
-    "n_instances" => "annotated ELM instances of the protein lying entirely in DisProt disordered residues (labels `1`/`2`; selected ELM types, excluded `InstanceLogic` removed)",
+    "n_instances" => "annotated ELM instances of the protein lying entirely in a DisProt binding region (label `2`; selected ELM types, excluded `InstanceLogic` removed)",
     "instances" => "annotated instances (`ELMIdentifier:start-end`, `;`-separated)",
     "n_regex_matches" => "matches of ELM class regexes lying entirely in a DisProt binding region (labels `2`)",
     "regex_matches" => "regex matches with their confidence (`ELMIdentifier:start-end=confidence`, `;`-separated); confidence `exp(-P * L)` with `P` the ELM class `Probability` and `L` the length of the DisProt binding region searched",
     "slim_positions" => "residues in an instance or a regex match (confidence > 0; ranges)",
-    "Label_SLiM" => "confidence of the best motif covering the residue: `1` for an annotated ELM instance in DisProt disordered residues, `exp(-P * L)` for an ELM regex match in a DisProt binding region (`1` without probability weighting); `0` on the other DisProt disordered residues (no motif found); `NaN` on ordered residues (no disorder information)"
+    "Label_SLiM" => "confidence of the best motif covering the residue: `1` for an annotated ELM instance, `exp(-P * L)` for an ELM regex match (`1` without probability weighting), both lying entirely in a DisProt binding region; `0` on the other DisProt binding residues (no motif found); `NaN` elsewhere (only DisProt binding regions are considered; no disorder information)"
 ]

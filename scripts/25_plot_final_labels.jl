@@ -173,7 +173,7 @@ function protein_tracks(protein_id::AbstractString, residue_labels, rows)
         "Chemical shift ($(nmr_row.n_free_lists) free, $(nmr_row.n_pairs) pairs)" =>
             _parse_label_vector(nmr_row.Label_chemical_shift))
 
-    # SLiM: 1 + motif confidence on disordered residues (1 without motif).
+    # SLiM: 1 + motif confidence on DisProt binding residues (1 without motif).
     slim_row = get(rows.slim, protein_id, nothing)
     slim = slim_row === nothing ? fill(NaN, n) :
            [isnan(v) ? NaN : 1.0 + v for v in _parse_label_vector(slim_row.Label_SLiM)]
