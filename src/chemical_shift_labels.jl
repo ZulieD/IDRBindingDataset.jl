@@ -45,11 +45,14 @@ Default settings of `build_chemical_shift_labels`:
 - `hn_min`, `hn_max`: amide 1H window of disordered residues (ppm)
 - `min_run`, `min_run_hn`: minimum disordered run (Cα/Cβ available / 1H only)
 - `max_delta_pH`, `max_delta_temperature` (K), `max_delta_ionic` (mM),
-  `max_delta_field` (MHz), `window_tolerance` (relative), `n15_window_min`
+  `window_tolerance` (relative), `n15_window_min`
   (ppm; wider 15N windows may differ): comparability. Buffers are compared on
   their buffering species only (`_buffer_species`); concentrations may differ
-- `required_criteria`: criteria that must not differ (`:pH`, `:temperature`,
-  `:ionic`, `:buffer`, `:solvent`, `:window`, `:field`, `:spectrometer`)
+- `required_criteria`: criteria that must not differ, among
+  `CHEMICAL_SHIFT_CRITERIA` (`:pH`, `:temperature`, `:ionic`, `:buffer`,
+  `:solvent`, `:window`). The field and the spectrometer
+  (`CHEMICAL_SHIFT_INFO_CRITERIA`, `max_delta_field` in MHz for "same field")
+  are only reported: they never accept, reject or rank a comparison
 - `strict_metadata`: also reject pairs with unknown (not deposited) criteria
 - `csp_k_sd`, `csp_min`: CSP threshold = mean + k·SD (after trimming), at least `csp_min`
 - `min_class_n`: residues needed to compute a class-specific (disordered /
@@ -61,7 +64,7 @@ Default settings of `build_chemical_shift_labels`:
 """
 const CHEMICAL_SHIFT_DEFAULT_SETTINGS = (
     min_identity = MIN_IDENTITY_OUTSIDE_BINDING, binding_flank = BINDING_REGION_FLANK,
-    max_indels = 0, min_aligned = 15, strict_numbering = true,
+    max_indels = 0, min_aligned = 5, strict_numbering = true,
     trim_ends = 5, random_coil = :ncidp, secondary_shift_threshold = 1.0,
     hn_min = 7.8, hn_max = 8.6, min_run = 3, min_run_hn = 5,
     max_delta_pH = 0.5, max_delta_temperature = 10.0, max_delta_ionic = 10.0,
@@ -69,10 +72,12 @@ const CHEMICAL_SHIFT_DEFAULT_SETTINGS = (
     required_criteria = (:pH, :temperature, :ionic, :buffer, :solvent),
     strict_metadata = false, csp_k_sd = 1.5, csp_min = 0.05, min_class_n = 5,
     exclude_glycine_csp = false, use_lost_peaks = true, min_run_binding = 5,
-    binding_run_mode = :separate, min_common_residues = 15, p_disorder_threshold = 0.5)
+    binding_run_mode = :separate, min_common_residues = 5, p_disorder_threshold = 0.5)
 
-const CHEMICAL_SHIFT_CRITERIA = (:pH, :temperature, :ionic, :field, :spectrometer,
-    :buffer, :solvent, :window)
+# Criteria that can decide whether a free/bound comparison is accepted.
+const CHEMICAL_SHIFT_CRITERIA = (:pH, :temperature, :ionic, :buffer, :solvent, :window)
+# Reported in the comparisons table only: never used to accept, reject or rank.
+const CHEMICAL_SHIFT_INFO_CRITERIA = (:field, :spectrometer)
 const CSP_NITROGEN_WEIGHT = 0.14          # Williamson 2013
 const CSP_NITROGEN_WEIGHT_GLYCINE = 0.20  # Williamson 2013
 
@@ -418,8 +423,10 @@ end
 Compare the metadata of a free and a bound shift list (`pH`, `temperature_K`,
 `ionic_strength_mM`, `fields_MHz`, `spectrometers`, `buffer_mM`, `solvents`,
 `n15_sweep_width_ppm`). Returns `(accepted, criteria, n_unknown)` where
-`criteria` maps each of `CHEMICAL_SHIFT_CRITERIA` to `:same`, `:different` or
-`:unknown`. Only `settings.required_criteria` decide `accepted`.
+`criteria` maps each of `CHEMICAL_SHIFT_CRITERIA` and
+`CHEMICAL_SHIFT_INFO_CRITERIA` to `:same`, `:different` or `:unknown`. Only
+`settings.required_criteria` (never the field or the spectrometer) decide
+`accepted` and count in `n_unknown`.
 """
 function _compare_experiments(free, bound, settings)
     criteria = Dict{Symbol, Symbol}()
@@ -428,6 +435,7 @@ function _compare_experiments(free, bound, settings)
         settings.max_delta_temperature)
     criteria[:ionic] = _numeric_criterion(free.ionic_strength_mM, bound.ionic_strength_mM,
         settings.max_delta_ionic)
+    # Field and spectrometer: reported only, never used to accept or reject.
     criteria[:field] = (isempty(free.fields_MHz) || isempty(bound.fields_MHz)) ? :unknown :
                        any(
         x -> any(y -> abs(x - y) <= settings.max_delta_field,
@@ -617,7 +625,9 @@ function _empty_chemical_shift_tables()
     columns = Pair{Symbol, Any}[:protein_disprot_id => String[], :protein_id => String[],
         :bound_bmrb_id => String[], :bound_shift_list_id => String[],
         :free_bmrb_id => String[], :free_shift_list_id => String[]]
-    append!(columns, [c => String[] for c in CHEMICAL_SHIFT_CRITERIA])
+    append!(columns,
+        [c => String[]
+         for c in (CHEMICAL_SHIFT_CRITERIA..., CHEMICAL_SHIFT_INFO_CRITERIA...)])
     append!(columns,
         Pair{Symbol, Any}[:free_buffer => Union{Missing, String}[],
             :bound_buffer => Union{Missing, String}[]])
@@ -769,7 +779,8 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
             comparison = _compare_experiments(f, b, settings)
             push!(tables.comparisons,
                 (ids..., b.bmrb_id, b.shift_list_id, f.bmrb_id, f.shift_list_id,
-                    [string(comparison.criteria[c]) for c in CHEMICAL_SHIFT_CRITERIA]...,
+                    [string(comparison.criteria[c])
+                     for c in (CHEMICAL_SHIFT_CRITERIA..., CHEMICAL_SHIFT_INFO_CRITERIA...)]...,
                     _format_buffer_species(_buffer_species_mM(f.buffer_mM)),
                     _format_buffer_species(_buffer_species_mM(b.buffer_mM)),
                     comparison.accepted, false, missing, missing, missing, missing))
@@ -863,7 +874,9 @@ Returns `(labels, lists, comparisons, failed_proteins)`:
   - `Label_chemical_shift_binding`: `p_binding` on disordered residues covered by a pair
 - `lists`: every BMRB shift list of the protein, with `used` and `reason`
 - `comparisons`: every bound × usable free list comparison, with each criterion
-  (`same` / `different` / `unknown`), `accepted` and `selected`
+  (`same` / `different` / `unknown`), `accepted` and `selected`; the `field`
+  and `spectrometer` columns are information only (never used to accept,
+  reject or select a comparison)
 """
 function build_chemical_shift_labels(dataset::AbstractDataFrame,
         bmrb_mapping::AbstractDataFrame; cache_dir::AbstractString,
@@ -874,7 +887,7 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
     settings.binding_run_mode in (:separate, :combined) ||
         throw(ArgumentError("`binding_run_mode` must be :separate or :combined."))
     all(in(CHEMICAL_SHIFT_CRITERIA), settings.required_criteria) ||
-        throw(ArgumentError("`required_criteria` must be among $(CHEMICAL_SHIFT_CRITERIA)."))
+        throw(ArgumentError("`required_criteria` must be among $(CHEMICAL_SHIFT_CRITERIA) (the field and the spectrometer are never used to accept or reject a comparison)."))
     _require_columns(
         dataset, [:protein_id, :protein_disprot_id, :sequence, :residue_labels],
         "dataset")

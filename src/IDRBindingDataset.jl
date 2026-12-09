@@ -101,9 +101,11 @@ export parse_bmrb_entry
 export build_disprot_bmrb_mapping_table
 export CHEMICAL_SHIFT_DEFAULT_SETTINGS
 export CHEMICAL_SHIFT_CRITERIA
+export CHEMICAL_SHIFT_INFO_CRITERIA
 export build_chemical_shift_labels
 export FINAL_LABEL_SOURCES
 export SLIM_DEFAULT_ELM_TYPES
+export SLIM_DEFAULT_INSTANCE_LOGIC
 export build_slim_labels_table
 export BINDING_REGION_FLANK
 export MIN_IDENTITY_OUTSIDE_BINDING

@@ -19,9 +19,9 @@ cd /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl || exit 1
 
 # ELM files from script 11. If one is missing or empty, run script 11 first
 # (needs internet access from the compute node).
+# Only instances.tsv is used (true-positive instances; no class regexes).
 INSTANCES=data/scratch/elm/instances.tsv
-ELMS_INDEX=data/scratch/elm/elms_index.tsv
-if [ ! -s "$INSTANCES" ] || [ ! -s "$ELMS_INDEX" ]; then
+if [ ! -s "$INSTANCES" ]; then
     echo "ELM files missing: running scripts/11_download_elm.jl"
     "$JULIA" scripts/11_download_elm.jl --timeout_seconds 600 || {
         echo "ERROR: ELM download failed (no internet on this node?)." >&2
@@ -29,12 +29,10 @@ if [ ! -s "$INSTANCES" ] || [ ! -s "$ELMS_INDEX" ]; then
         exit 1
     }
 fi
-for file in "$INSTANCES" "$ELMS_INDEX"; do
-    if [ ! -s "$file" ]; then
-        echo "ERROR: $file is still missing or empty." >&2
-        exit 1
-    fi
-done
-echo "ELM files: $(wc -l < "$INSTANCES") lines in $INSTANCES, $(wc -l < "$ELMS_INDEX") lines in $ELMS_INDEX"
+if [ ! -s "$INSTANCES" ]; then
+    echo "ERROR: $INSTANCES is still missing or empty." >&2
+    exit 1
+fi
+echo "ELM instances: $(wc -l < "$INSTANCES") lines in $INSTANCES"
 
 "$JULIA" scripts/23_slim_motifs.jl

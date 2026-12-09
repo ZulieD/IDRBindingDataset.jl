@@ -11,14 +11,15 @@ using DataFrames
 # Binding, on residues with d > 0: b = x / n over the sources covering the
 # residue (each source weighs 1/n, i.e. 1/5 when all five cover it):
 #   - DisProt: always covers the residue; 1 if labelled binding (2), else 0,
-#   - UniProt: covers the protein when it has binding sites (script 18);
-#     1 inside a binding site, else 0,
+#   - UniProt (added value): votes only on residues inside one of its binding
+#     sites (script 18), x += 1 and n += 1 there; elsewhere it gives no
+#     information and is not counted in n,
 #   - PDB: `Label_PDB_binding` of script 20 (fraction of used PDB entries where
 #     the residue contacts a heteromeric partner; DisProt binding residues),
 #   - chemical shift: `Label_chemical_shift_binding` of script 22 (fraction of
 #     free/bound pairs calling the residue binding; NMR disordered residues),
-#   - SLiM: `Label_SLiM` of script 23 (confidence of the ELM motif covering the
-#     residue, in [0, 1]; 0 on the other DisProt binding residues).
+#   - SLiM: `Label_SLiM` of script 23 (1 inside a true-positive ELM instance,
+#     0 on the other DisProt disordered residues).
 # Final label = d + b in [0, 2]: 0 ordered, 1 disordered, 2 disordered binding.
 # Residues ordered for every disorder source (d = 0) get 0 and no binding value.
 # ---------------------------------------------------------------------------
@@ -94,11 +95,13 @@ end
     _uniprot_binding_vector(positions, n_positions)
 
 UniProt binding vector: `nothing` when the protein has no UniProt binding site,
-otherwise `1` inside a binding site and `0` elsewhere.
+otherwise `1` inside a binding site and `NaN` elsewhere. UniProt is an added
+value: absence of a binding site is no information, so the residue is not
+counted in `n`.
 """
 function _uniprot_binding_vector(positions::AbstractVector{<:Integer}, n_positions::Integer)
     isempty(positions) && return nothing
-    vector = zeros(n_positions)
+    vector = fill(NaN, n_positions)
     for position in positions
         1 <= position <= n_positions && (vector[position] = 1.0)
     end
@@ -132,9 +135,10 @@ per dataset protein.
 Disorder `d` is the mean of the DisProt (`0`/`1`) and NMR disorder votes.
 On residues with `d > 0`, binding `b = x / n` where `n` is the number of
 sources covering the residue and `x` the sum of their binding votes (DisProt
-and UniProt vote `0`/`1`, PDB and chemical shift give a fraction, SLiM votes
-`1` on motif residues only); each source covering the residue weighs the same
-(`1/5` when all five do).
+votes `0`/`1`, UniProt `1` inside its binding sites only and is not counted
+elsewhere, PDB and chemical shift give a fraction, SLiM `1` inside an ELM
+instance and `0` on the other disordered residues); each source covering the
+residue weighs the same (`1/5` when all five do).
 
 Returns `(table, sources)`:
 - `table`: `protein_disprot_id`, `protein_id`, `Label_aggregate_all` (`d + b`
@@ -233,7 +237,7 @@ const _FINAL_LABELS_COLUMN_DEFINITIONS = [
     "protein_id" => "UniProt accession of the dataset protein",
     "Label_aggregate_all" => "`Label_aggregate_all_disorder + Label_aggregate_all_binding` in `[0, 2]`: `0` ordered, `1` disordered, `2` disordered binding (all sources agree); `0` where no source calls the residue disordered",
     "Label_aggregate_all_disorder" => "`d` in `[0, 1]`: mean disorder vote of DisProt (`0`/`1`) and NMR (`Label_chemical_shift_disorder`, when evaluable); e.g. `0.5` when DisProt calls the residue disordered and NMR ordered",
-    "Label_aggregate_all_binding" => "`b` in `[0, 1]` on residues with `d > 0`: mean binding vote of the covering sources (DisProt `0`/`1`, UniProt `0`/`1`, `Label_PDB_binding`, `Label_chemical_shift_binding`, `Label_SLiM` `1` on motif residues only); `NaN` where `d = 0`"
+    "Label_aggregate_all_binding" => "`b` in `[0, 1]` on residues with `d > 0`: mean binding vote of the covering sources (DisProt `0`/`1`, UniProt `1` inside its binding sites only (not counted elsewhere), `Label_PDB_binding`, `Label_chemical_shift_binding`, `Label_SLiM`); `NaN` where `d = 0`"
 ]
 
 """
@@ -244,7 +248,7 @@ Data dictionary of the per-protein source table returned by `build_final_labels_
 const _FINAL_LABEL_SOURCES_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein",
     "protein_id" => "UniProt accession of the dataset protein",
-    "sources" => "sources with at least one covered residue (`disprot`, `uniprot`, `pdb`, `chemical_shift`, `slim`; `;`-separated)",
+    "sources" => "sources with at least one covered residue (`disprot`, `uniprot` = has a binding site, `pdb`, `chemical_shift`, `slim` = has an ELM instance; `;`-separated)",
     "n_disordered" => "residues called disordered by at least one source (`d > 0`)",
     "n_partial_disorder" => "residues where DisProt and NMR disagree on disorder (`0 < d < 1`)",
     "n_nmr_only_disorder" => "residues ordered in DisProt but disordered for NMR",

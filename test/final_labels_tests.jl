@@ -2,22 +2,28 @@ using TestItems
 
 @testitem "Final residue labels average the covering sources" begin
     using Test
-    using IDRBindingDataset: _final_residue_labels
+    using IDRBindingDataset: _final_residue_labels, _uniprot_binding_vector
+
+    # UniProt is an added value: 1 inside its binding sites, NaN (not counted)
+    # elsewhere; nothing without binding site.
+    @test isequal(_uniprot_binding_vector([2], 4), [NaN, 1.0, NaN, NaN])
+    @test _uniprot_binding_vector(Int[], 4) === nothing
 
     # Residue 1 ordered, 2-5 disordered, 5 is a DisProt binding residue.
     residue_labels = [0, 1, 1, 1, 2]
-    uniprot = [0.0, 1.0, 0.0, 0.0, 0.0]
+    uniprot = [NaN, 1.0, NaN, NaN, NaN]
     pdb = [NaN, 0.5, NaN, 0.0, 1.0]
     nmr = [1.0, NaN, NaN, NaN, 1.0]
 
     # Without NMR disorder, disorder is DisProt only.
-    # 2: DisProt 0, UniProt 1, PDB 0.5 -> 1.5 / 3; 3: DisProt 0, UniProt 0 -> 0;
-    # 4: DisProt 0, UniProt 0, PDB 0 -> 0; 5: all four sources -> 3 / 4.
+    # 2: DisProt 0, UniProt 1, PDB 0.5 -> 1.5 / 3; 3: DisProt 0 only -> 0 / 1;
+    # 4: DisProt 0, PDB 0 -> 0 / 2; 5: DisProt, PDB and NMR 1 (no UniProt
+    # site: not counted) -> 3 / 3.
     labels = _final_residue_labels(residue_labels, [uniprot, pdb, nmr])
-    @test isequal(labels.binding, [NaN, 0.5, 0.0, 0.0, 0.75])
-    @test labels.label == [0.0, 1.5, 1.0, 1.0, 1.75]
+    @test isequal(labels.binding, [NaN, 0.5, 0.0, 0.0, 1.0])
+    @test labels.label == [0.0, 1.5, 1.0, 1.0, 2.0]
     @test labels.disorder == [0.0, 1.0, 1.0, 1.0, 1.0]
-    @test labels.n_sources == [0, 3, 2, 3, 4]
+    @test labels.n_sources == [0, 3, 1, 2, 3]
 
     # DisProt alone: binding residues get 2, disordered ones 1.
     alone = _final_residue_labels(residue_labels, [nothing, nothing, nothing])
@@ -25,14 +31,14 @@ using TestItems
     @test isequal(alone.binding, [NaN, 0.0, 0.0, 0.0, 1.0])
 
     # NMR disorder: residue 1 ordered in DisProt but disordered for NMR (d = 0.5,
-    # binding read from UniProt and NMR); residue 3 disordered in DisProt but
+    # binding read from DisProt and NMR); residue 3 disordered in DisProt but
     # ordered for NMR (d = 0.5); residue 4 not evaluable by NMR (d = 1).
     nmr_disorder = [1.0, 1.0, 0.0, NaN, 1.0]
     with_nmr = _final_residue_labels(residue_labels, [uniprot, pdb, nmr];
         nmr_disorder = nmr_disorder)
     @test with_nmr.disorder == [0.5, 1.0, 0.5, 1.0, 1.0]
-    @test with_nmr.binding ≈ [1 / 3, 0.5, 0.0, 0.0, 0.75]
-    @test with_nmr.label ≈ [0.5 + 1 / 3, 1.5, 0.5, 1.0, 1.75]
+    @test with_nmr.binding ≈ [0.5, 0.5, 0.0, 0.0, 1.0]
+    @test with_nmr.label ≈ [1.0, 1.5, 0.5, 1.0, 2.0]
 
     # Ordered for every disorder source: label 0, no binding value.
     ordered = _final_residue_labels([0], [[1.0]]; nmr_disorder = [0.0])
@@ -73,13 +79,13 @@ end
 
     # P1 residue 2: disordered in DisProt, ordered for NMR (d = 0.5); binding
     # DisProt 0, UniProt 1, PDB 0.5, SLiM 0 -> 1.5/4. Residue 3: d = 1; DisProt 0,
-    # UniProt 0, PDB 0, NMR 1, SLiM 1 -> 2/5. Residue 4: d = 1; DisProt 1,
-    # UniProt 0, NMR 1, SLiM 0 -> 2/4.
+    # PDB 0, NMR 1, SLiM 1 -> 2/4 (no UniProt site: not counted). Residue 4:
+    # d = 1; DisProt 1, NMR 1, SLiM 0 -> 2/3.
     @test _parse_label_vector(table.Label_aggregate_all_disorder[1]) ==
           [0.0, 0.5, 1.0, 1.0]
     @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[1]),
-        [NaN, 0.375, 0.4, 0.5])
-    @test _parse_label_vector(table.Label_aggregate_all[1]) == [0.0, 0.875, 1.4, 1.5]
+        [NaN, 0.375, 0.5, 0.667])
+    @test _parse_label_vector(table.Label_aggregate_all[1]) == [0.0, 0.875, 1.5, 1.667]
 
     # P2: DisProt and SLiM 0 (no motif): the DisProt binding residue drops to 1/2.
     @test _parse_label_vector(table.Label_aggregate_all[2]) == [0.0, 1.0, 1.5]
@@ -90,8 +96,8 @@ end
     @test sources.n_partial_disorder == [1, 0]
     @test sources.n_nmr_only_disorder == [0, 0]
     @test sources.n_2_sources == [0, 2]
-    @test sources.n_3_sources == [0, 0]
+    @test sources.n_3_sources == [1, 0]
     @test sources.n_4_sources == [2, 0]
-    @test sources.n_5_sources == [1, 0]
+    @test sources.n_5_sources == [0, 0]
     @test sources.n_1_source == [0, 0]
 end
