@@ -14,6 +14,9 @@ using DataFrames
 #   - NaN on ordered residues (not considered).
 # Only the ELM classes of the selected types are used (default: LIG ligand,
 # DOC docking, DEG degron). There is no disorder information in this source.
+# Mutation entries (20_aggregated_labels.jl, 22_chemical_shift_labels.jl) get
+# the instances of their protein, like the canonical entry: a mutation may sit
+# on the very motif that mediates the binding.
 # ---------------------------------------------------------------------------
 
 """
@@ -51,7 +54,11 @@ protein whose `InstanceLogic` is one of `instance_logic` (default: true
 positives) and whose class type is in `elm_types`, lying entirely inside
 DisProt disordered regions (labels `1` or `2`).
 
-Returns one row per dataset protein with `n_instances`, `instances`
+A `mutation` entry (`build_dataset_entries`) gets the instances of its protein,
+as the canonical entry (positions on the UniProt sequence).
+
+Returns one row per dataset entry with `entry_id`, `state`, `details`,
+`n_instances`, `instances`
 (`ELMIdentifier:start-end`, `;`-separated), `slim_positions` (ranges) and
 `Label_SLiM` (one value per UniProt residue: `1` inside an instance, `0` on the
 other DisProt disordered residues, `NaN` on ordered residues).
@@ -85,15 +92,20 @@ function build_slim_labels_table(dataset::AbstractDataFrame,
     format_hits(hits) = isempty(hits) ? missing :
                         join(["$(id):$(start)-$(stop)" for (id, start, stop) in hits], ";")
     table = DataFrame(protein_disprot_id = String[], protein_id = String[],
+        entry_id = String[], state = String[], details = Union{Missing, String}[],
         n_instances = Int[], instances = Union{Missing, String}[],
         slim_positions = Union{Missing, String}[], Label_SLiM = String[])
     for row in eachrow(dataset)
         (ismissing(row.sequence) || ismissing(row.residue_labels)) && continue
         protein_id = String(row.protein_id)
-        n_positions = length(string(row.sequence))
+        entry = _entry_columns(row)
+        # UniProt positions (a mutation entry with indels has another length).
         residue_labels = _decode_residue_labels(string(row.residue_labels))
-        length(residue_labels) == n_positions || throw(DimensionMismatch(
-            "$(protein_id): $(length(residue_labels)) residue labels for $(n_positions) residues."))
+        n_positions = length(residue_labels)
+        entry.state == ENTRY_STATE_CANONICAL &&
+            length(string(row.sequence)) != n_positions &&
+            throw(DimensionMismatch(
+                "$(protein_id): $(n_positions) residue labels for $(length(string(row.sequence))) residues."))
 
         # Only DisProt disordered regions (labels 1 and 2) are considered:
         # instances must lie entirely in them.
@@ -112,12 +124,12 @@ function build_slim_labels_table(dataset::AbstractDataFrame,
             label[start:stop] .= 1.0
         end
         push!(table,
-            (String(row.protein_disprot_id), protein_id,
+            (String(row.protein_disprot_id), protein_id, entry...,
                 length(protein_instances), format_hits(protein_instances),
                 _format_position_ranges(findall(==(1.0), label)),
                 _format_label_vector(label)))
     end
-    sort!(table, [:protein_disprot_id, :protein_id])
+    sort!(table, [:protein_disprot_id, :protein_id, :state, :entry_id])
 end
 
 """
@@ -128,7 +140,8 @@ Data dictionary of the table returned by `build_slim_labels_table`.
 const _SLIM_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
-    "n_instances" => "annotated ELM instances of the protein (selected `InstanceLogic`, default true positive; selected ELM types) lying entirely in a DisProt disordered region (labels `1` or `2`)",
+    _DATASET_ENTRY_COLUMN_DEFINITIONS...,
+    "n_instances" => "annotated ELM instances of the protein (a `mutation` entry gets those of its protein) (selected `InstanceLogic`, default true positive; selected ELM types) lying entirely in a DisProt disordered region (labels `1` or `2`)",
     "instances" => "those instances (`ELMIdentifier:start-end`, `;`-separated)",
     "slim_positions" => "residues in an instance (ranges)",
     "Label_SLiM" => "`1` inside an annotated ELM instance lying entirely in a DisProt disordered region; `0` on the other DisProt disordered residues (labels `1`/`2`, no instance); `NaN` on ordered residues (not considered; no disorder information). ELM class regexes are not used"

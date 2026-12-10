@@ -1,0 +1,12 @@
+julia version 1.12.7
+GKS: cannot open display - headless operation mode active
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+disprot;uniprot;pdb;chemical_shift;slim: only 1 proteins (asked 10).
+disprot;uniprot;pdb;chemical_shift;slim: 1 PNG in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/plots/final_labels/disprot+uniprot+pdb+chemical_shift+slim
+disprot;chemical_shift: 20 PNG in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/plots/final_labels/disprot+chemical_shift
+disprot;slim: 20 PNG in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/plots/final_labels/disprot+slim
+disprot;uniprot;slim: only 1 proteins (asked 10).
+disprot;uniprot;slim: 1 PNG in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/plots/final_labels/disprot+uniprot+slim
+disprot;pdb;chemical_shift;slim: 20 PNG in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/plots/final_labels/disprot+pdb+chemical_shift+slim
+disprot;pdb;chemical_shift: 3 PNG in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/plots/final_labels/disprot+pdb+chemical_shift
+Selected proteins listed in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/plots/final_labels/selected_proteins.csv.gz

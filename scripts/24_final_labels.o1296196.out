@@ -1,0 +1,35 @@
+julia version 1.12.7
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+Final labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/final_labels/final_labels.csv.gz (entries=3528, mutation entries=329).
+Entries per source:
+  disprot         3528
+  uniprot         201
+  pdb             724
+  chemical_shift  716
+  slim            341
+Entries per source combination:
+  disprot                                 2068
+  disprot;chemical_shift                  496
+  disprot;pdb                             343
+  disprot;pdb;slim                        203
+  disprot;uniprot                         104
+  disprot;pdb;chemical_shift              93
+  disprot;slim                            51
+  disprot;uniprot;chemical_shift          45
+  disprot;chemical_shift;slim             37
+  disprot;pdb;chemical_shift;slim         36
+  disprot;uniprot;pdb                     32
+  disprot;uniprot;pdb;slim                10
+  disprot;uniprot;pdb;chemical_shift      6
+  disprot;uniprot;chemical_shift;slim     2
+  disprot;uniprot;pdb;chemical_shift;slim 1
+  disprot;uniprot;slim                    1
+Disordered residues per number of covering sources:
+  Disordered residues (d > 0)                       421478
+  DisProt / NMR disorder disagreement (0 < d < 1)   14688
+  Disordered for NMR only                           6539
+  Disordered residues, DisProt only binding source  6285
+  Disordered residues, 2 sources                    368266
+  Disordered residues, 3 sources                    46417
+  Disordered residues, 4 sources                    510
+  Disordered residues, 5 sources                    0

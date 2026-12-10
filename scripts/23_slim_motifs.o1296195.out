@@ -1,0 +1,7 @@
+julia version 1.12.7
+ELM instances: 4283 lines in data/scratch/elm/instances.tsv
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+ELM instances kept: 2774 of 4277 (InstanceLogic true positive; types DEG, DOC, LIG)
+SLiM labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/elm/slim_labels/slim_labels.csv.gz (entries=3528).
+  entries with an ELM instance in a disordered region: 341
+  annotated instances: 557, SLiM residues: 3703

@@ -65,6 +65,39 @@ end
     @test result.n_mapped == 3
     @test result.n_identical == 2
     @test result.mismatches == Set([3])
+    @test result.substitutions == Set([(3, 'G')])
+end
+
+@testitem "Mutation strings" begin
+    using Test
+    using IDRBindingDataset: _format_mutations, _parse_mutations, _apply_mutations,
+                             _mutated_positions, _mutation_entry_id
+
+    @test _format_mutations("MKTAYI", Set([(5, 'W'), (3, 'G')])) == "T3G;Y5W"
+    @test ismissing(_format_mutations("MKT", Set{Tuple{Int, Char}}()))
+    @test _parse_mutations("T3G;Y5W") == [('T', 3, 'G'), ('Y', 5, 'W')]
+    @test _parse_mutations("A120X") == [('A', 120, 'X')]
+    @test isempty(_parse_mutations(missing))
+    @test _mutated_positions("T3G;Y5W") == [3, 5]
+    @test _apply_mutations("MKTAYI", "T3G;Y5W") == "MKGAWI"
+    @test_throws ArgumentError _apply_mutations("MKTAYI", "A3G")
+    @test _mutation_entry_id("P1", "T3G;Y5W") == "P1_T3G_Y5W"
+end
+
+@testitem "Variants with insertions and deletions" begin
+    using Test
+    using IDRBindingDataset: _parse_variants, _format_variants, _mutated_positions,
+                             _apply_mutations, _apply_substitutions, _parse_mutations
+
+    details = "T3G;A4del;5_6insWW"
+    variants = _parse_variants(details)
+    @test [v.kind for v in variants] == [:substitution, :deletion, :insertion]
+    @test _format_variants(reverse(variants)) == details
+    @test _mutated_positions(details) == [3, 4, 5, 6]
+    @test _apply_mutations("MKTAYI", details) == "MKGYWWI"
+    @test _apply_substitutions("MKTAYI", details) == "MKGAYI"
+    @test _parse_mutations(details) == [('T', 3, 'G')]
+    @test_throws ArgumentError _parse_variants("T3")
 end
 
 @testitem "Partner chains in contact and their sequences" begin

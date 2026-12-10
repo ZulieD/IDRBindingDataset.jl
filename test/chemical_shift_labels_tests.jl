@@ -161,7 +161,11 @@ end
 
 @testitem "Experiment comparability criteria" begin
     using Test
-    using IDRBindingDataset: _compare_experiments, CHEMICAL_SHIFT_DEFAULT_SETTINGS
+    using IDRBindingDataset: _compare_experiments, CHEMICAL_SHIFT_DEFAULT_SETTINGS,
+                             CHEMICAL_SHIFT_CRITERIA, CHEMICAL_SHIFT_INFO_CRITERIA
+    @test !(:field in CHEMICAL_SHIFT_CRITERIA) &&
+          !(:spectrometer in CHEMICAL_SHIFT_CRITERIA)
+    @test CHEMICAL_SHIFT_INFO_CRITERIA == (:field, :spectrometer)
 
     base = (pH = 6.5, temperature_K = 298.0, ionic_strength_mM = 70.0,
         fields_MHz = [600.0], spectrometers = ["Bruker Avance"],
@@ -173,6 +177,18 @@ end
     same = _compare_experiments(base, base, settings)
     @test same.accepted
     @test all(==(:same), values(same.criteria))
+
+    # Field and spectrometer: reported, never used to accept or reject, even
+    # when different or not deposited.
+    other_machine = merge(base, (fields_MHz = [900.0], spectrometers = ["Varian INOVA"]))
+    machine = _compare_experiments(base, other_machine, settings)
+    @test machine.accepted
+    @test machine.criteria[:field] == :different
+    @test machine.criteria[:spectrometer] == :different
+    no_machine = merge(base, (fields_MHz = Float64[], spectrometers = String[]))
+    strict = merge(settings, (strict_metadata = true,))
+    @test _compare_experiments(base, no_machine, strict).accepted
+    @test _compare_experiments(base, no_machine, strict).n_unknown == 0
 
     other_buffer = merge(base,
         (buffer_mM = Dict{String, Union{Missing, Float64}}(
@@ -267,12 +283,44 @@ end
 
     result = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
         logger = _ -> nothing)
-    @test result.lists.reason == ["used", "used", "mutation_in_binding_region"]
+    # 90011 (variant on 48) goes to a mutation entry, used on its own.
+    @test result.lists.reason == ["used", "used", "used"]
+    variant = "$(F.PROTEIN[48])48$(inside[48 - 4 + 2])"
+    @test result.lists.entry_id == ["PSYN1", "PSYN1", "PSYN1_$(variant)"]
+    @test result.labels.entry_id == ["PSYN1", "PSYN1_$(variant)"]
+    @test result.labels.state == ["canonical", "mutation"]
+    @test isequal(result.labels.details, [missing, variant])
 
-    # The mutated residue 20 is not used: one free list instead of two.
-    n_free = _parse_label_vector(only(result.labels.cs_n_free))
+    # Canonical: the mutated residue 20 (outside the binding region) is not
+    # used, one free list instead of two.
+    n_free = _parse_label_vector(result.labels.cs_n_free[1])
     @test n_free[20] == 1
     @test n_free[21] == 2
+    # Mutation entry: its own free list, the mutated residue 48 included.
+    mutant_free = _parse_label_vector(result.labels.cs_n_free[2])
+    @test mutant_free[48] == 1
+    @test mutant_free[21] == 1
+
+    # Dataset entries with the NMR mutation entry.
+    entries_table = IDRBindingDataset.build_dataset_entries(dataset, result.labels)
+    @test entries_table.entry_id == ["PSYN1", "PSYN1_$(variant)"]
+    @test entries_table.sequence[2][48] == inside[48 - 4 + 2]
+end
+
+@testitem "BMRB entity variants on the binding region" begin
+    using Test
+    using IDRBindingDataset: _alignment_variants, _format_variants, _local_alignment
+
+    protein = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ"
+    protected = [p in 10:20 for p in 1:length(protein)]
+    variants(entity) = _format_variants(_alignment_variants(entity, protein,
+        _local_alignment(entity, protein).mapping, protected))
+    @test ismissing(variants(protein))
+    # Substitution inside (S17A) and outside (A4G: not reported).
+    @test variants(replace(protein, "SHF" => "AHF", "KTAY" => "KTGY")) == "S17A"
+    # Deletion of K16 and insertion of GG between S13 and F14.
+    @test variants(replace(protein, "FVKSH" => "FVSH")) == "K16del"
+    @test variants(replace(protein, "ISFV" => "ISGGFV")) == "13_14insGG"
 end
 
 @testitem "Chemical shift labels on the synthetic free/bound system" setup = [ChemicalShiftFixtures] begin
@@ -310,6 +358,14 @@ end
     @test all(rejected.buffer .== "different")
     @test !any(rejected.accepted)
     @test count(comparisons.selected) == 2
+
+    # Field and spectrometer are reported after the decision criteria, and
+    # cannot be required.
+    @test names(comparisons)[14:15] == ["field", "spectrometer"]
+    @test_throws ArgumentError build_chemical_shift_labels(dataset, mapping;
+        cache_dir = cache_dir, logger = _ -> nothing,
+        settings = merge(IDRBindingDataset.CHEMICAL_SHIFT_DEFAULT_SETTINGS,
+            (required_criteria = (:pH, :field),)))
 
     row = only(eachrow(result.labels))
     @test row.n_free_lists == 2

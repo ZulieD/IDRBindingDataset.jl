@@ -665,8 +665,8 @@ function _empty_bmrb_mapping_table()::DataFrame
     optional_string = Union{Missing, String}
     optional_int = Union{Missing, Int}
     optional_float = Union{Missing, Float64}
-    DataFrame(protein_disprot_id = String[], protein_id = String[], bmrb_id = String[],
-        status = String[], entry_title = optional_string[],
+    DataFrame(protein_disprot_id = String[], protein_id = String[], entry_id = String[],
+        bmrb_id = String[], status = String[], entry_title = optional_string[],
         target_entity_id = optional_string[], target_entity_name = optional_string[],
         entity_identity = optional_float[], entity_n_aligned = optional_int[],
         entity_indels = optional_int[], cover_start = optional_int[],
@@ -694,10 +694,12 @@ _optional_join(values)::Union{Missing, String} = isempty(values) ? missing :
                                                  join(values, BMRB_LIST_SEPARATOR)
 
 """
-    _bmrb_entry_rows(protein_disprot_id, protein_id, protein_sequence, bmrb_id, json)
+    _bmrb_entry_rows(protein_disprot_id, protein_id, protein_sequence, bmrb_id, json;
+        entry_id = protein_id)
 
-Rows of the mapping table for one protein and one parsed BMRB entry: one row per
-assigned chemical-shift list (one row with `status = no_shift_list` when the
+Rows of the mapping table for one dataset entry (`entry_id`, sequence
+`protein_sequence`) and one parsed BMRB entry: one row per
+assigned chemical-shift list (one row with `status = no_assigned_chemical_shifts` when the
 entry has none, `no_polypeptide` when no entity can be the protein).
 """
 function _bmrb_entry_rows(
@@ -705,7 +707,8 @@ function _bmrb_entry_rows(
         protein_id::AbstractString,
         protein_sequence::AbstractString,
         bmrb_id::AbstractString,
-        json
+        json;
+        entry_id::AbstractString = protein_id
 )::DataFrame
     table = _empty_bmrb_mapping_table()
     saveframes = parse_bmrb_entry(json)
@@ -714,7 +717,8 @@ function _bmrb_entry_rows(
             something(_bmrb_tag(first(information), "Title"), missing)
     title = ismissing(title) ? missing : replace(title, r"\s+" => " ")
     base = Dict{Symbol, Any}(:protein_disprot_id => String(protein_disprot_id),
-        :protein_id => String(protein_id), :bmrb_id => String(bmrb_id),
+        :protein_id => String(protein_id), :entry_id => String(entry_id),
+        :bmrb_id => String(bmrb_id),
         :entry_title => title)
 
     entities = _bmrb_entities(saveframes)
@@ -746,7 +750,7 @@ function _bmrb_entry_rows(
 
     shift_lists = _bmrb_saveframes(saveframes, "assigned_chemical_shifts")
     if isempty(shift_lists)
-        push!(table, merge(base, Dict(:status => "no_shift_list")); cols = :subset)
+        push!(table, merge(base, Dict(:status => "no_assigned_chemical_shifts")); cols = :subset)
         return table
     end
 
@@ -803,7 +807,9 @@ end
 
 Describe every BMRB entry mapped to a dataset protein (`protein_id` =>
 `uniprot_bmrb_mapping`, see `parse_bmrb_uniprot_mapping`), one row per
-assigned chemical-shift list. Entries are downloaded once into `cache_dir`
+assigned chemical-shift list, aligned on the UniProt sequence. Only canonical
+rows of `dataset` are used (`entry_id = protein_id`): the variants of the BMRB
+entities (mutation entries) are read by `build_chemical_shift_labels`. Entries are downloaded once into `cache_dir`
 (`entry_<id>.json`), so a new run only downloads missing entries.
 
 Returns `(table, failed_entries)`; an entry that cannot be downloaded or parsed
@@ -825,8 +831,9 @@ function build_disprot_bmrb_mapping_table(
     proteins = sort!(
         [row
          for row in eachrow(dataset)
-         if haskey(uniprot_bmrb_mapping, uppercase(String(row.protein_id)))];
-        by = row -> String(row.protein_id))
+         if _entry_state(row) == ENTRY_STATE_CANONICAL &&
+            haskey(uniprot_bmrb_mapping, uppercase(String(row.protein_id)))];
+        by = row -> (String(row.protein_id), _entry_id(row)))
     n_entries = sum(
         (length(uniprot_bmrb_mapping[uppercase(String(row.protein_id))])
         for row in proteins);
@@ -835,6 +842,7 @@ function build_disprot_bmrb_mapping_table(
 
     for (index, row) in enumerate(proteins)
         protein_id = String(row.protein_id)
+        entry_id = _entry_id(row)
         for bmrb_id in sort(uniprot_bmrb_mapping[uppercase(protein_id)])
             try
                 json = _cached_bmrb_json(joinpath(cache_dir, "entry_$(bmrb_id).json"),
@@ -842,21 +850,23 @@ function build_disprot_bmrb_mapping_table(
                     max_retries = max_retries, base_sleep = base_sleep, sleeper = sleeper)
                 append!(table,
                     _bmrb_entry_rows(String(row.protein_disprot_id), protein_id,
-                        uppercase(string(row.sequence)), bmrb_id, json);
+                        uppercase(string(row.sequence)), bmrb_id, json;
+                        entry_id = entry_id);
                     cols = :subset)
             catch err
-                push!(failed_entries, "$(protein_id)/$(bmrb_id)")
-                logger("BMRB entry $(bmrb_id) ($(protein_id)) failed: $(sprint(showerror, err))")
+                push!(failed_entries, "$(entry_id)/$(bmrb_id)")
+                logger("BMRB entry $(bmrb_id) ($(entry_id)) failed: $(sprint(showerror, err))")
                 push!(table,
                     Dict(:protein_disprot_id => String(row.protein_disprot_id),
-                        :protein_id => protein_id, :bmrb_id => bmrb_id, :status => "error");
+                        :protein_id => protein_id, :entry_id => entry_id,
+                        :bmrb_id => bmrb_id, :status => "error");
                     cols = :subset)
             end
         end
         index % 50 == 0 && logger("  $(index)/$(length(proteins)) proteins done")
     end
 
-    sort!(table, [:protein_disprot_id, :protein_id, :bmrb_id, :shift_list_id])
+    sort!(table, [:protein_disprot_id, :protein_id, :entry_id, :bmrb_id, :shift_list_id])
     (table = table, failed_entries = failed_entries)
 end
 
@@ -869,14 +879,15 @@ Lists use `" | "` as separator, in the same order across partner columns.
 const _BMRB_MAPPING_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
+    "entry_id" => "`protein_id` (canonical entry: the BMRB entity is aligned on the UniProt sequence; mutation entries are found from the entity variants by 22_chemical_shift_labels.jl)",
     "bmrb_id" => "BMRB entry ID mapped to `protein_id` by the BMRB UniProt mapping",
-    "status" => "`ok` (one row per assigned chemical-shift list), `no_shift_list`, `no_polypeptide` (no entity can be the protein) or `error` (entry not downloaded/parsed)",
+    "status" => "`ok` (one row per assigned chemical-shift list), `no_assigned_chemical_shifts` (an entity can be the protein but the entry has no `assigned_chemical_shifts` saveframe: other NMR data only, e.g. relaxation, couplings, restraints), `no_polypeptide` (no entity can be the protein) or `error` (entry not downloaded/parsed)",
     "entry_title" => "BMRB entry title",
     "target_entity_id" => "BMRB entity aligned best to the UniProt sequence (local alignment)",
     "target_entity_name" => "name of that entity",
     "entity_identity" => "identity of the entity/UniProt alignment (1.0 = identical on the aligned region)",
     "entity_n_aligned" => "number of aligned residues",
-    "entity_indels" => "insertions/deletions inside the aligned region (both sequences)",
+    "entity_indels" => "insertions/deletions inside the aligned region (both sequences); those on the DisProt binding region ± flank define mutation entries in 22_chemical_shift_labels.jl",
     "cover_start" => "first UniProt position covered by the entity",
     "cover_end" => "last UniProt position covered by the entity",
     "state" => "`free` (protein alone), `bound` (other molecules in the sample assembly) or `homo_oligomer` (several copies of the protein)",

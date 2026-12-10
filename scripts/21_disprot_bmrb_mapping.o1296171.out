@@ -1,0 +1,22 @@
+julia version 1.12.7
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+UniProt accessions with BMRB entries: 8338; dataset proteins mapped: 1085/3474.
+Dataset proteins with BMRB entries: 877 (2457 protein/entry pairs)
+  50/877 proteins done
+  100/877 proteins done
+  150/877 proteins done
+  200/877 proteins done
+  250/877 proteins done
+  300/877 proteins done
+  350/877 proteins done
+  400/877 proteins done
+  450/877 proteins done
+  500/877 proteins done
+  550/877 proteins done
+  600/877 proteins done
+  650/877 proteins done
+  700/877 proteins done
+  750/877 proteins done
+  800/877 proteins done
+  850/877 proteins done
+DisProt to BMRB mapping written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/disprot_bmrb_mapping/disprot_bmrb_mapping.csv.gz (rows=2765, failed entries=0).

@@ -13,69 +13,52 @@ using DataFrames
 # By default the PDB binding vote is only given on DisProt binding residues
 # (label 2); with `pdb_binding_scope = :disorder` on all DisProt disordered
 # residues (labels 1 or 2).
-# Redundant entries are removed first: two used entries are duplicates when
-# their partners in contact are the same (same partner chain sequences, k-mer
-# test as for homo-chains) and their observed regions of the protein overlap
-# (>= `duplicate_min_overlap` of the smaller one); only the entry with the most
-# observed residues, then the best resolution, is kept.
+# Entries: PDB entries identical to UniProt on the DisProt binding region ±
+# `binding_flank` residues give the `canonical` entry of the protein; PDB
+# entries carrying mutations there are grouped by their set of mutations, each
+# set giving a `mutation` entry (sequence with the mutations, `details` =
+# `L27P;A30G`) analysed by the next scripts as a protein of its own.
+# Redundant entries are removed per entry: two used PDB entries are duplicates
+# when their contacts on the DisProt binding residues (label 2) are exactly the
+# same positions; only the entry with the most observed residues, then the best
+# resolution, is kept. Different contacts: both are kept.
 # Per-source labels are written here; combined final labels are computed later.
 #
 # Thresholds are project choices (not taken from a reference), kept as named
 # constants and exposed as keyword arguments.
 # ---------------------------------------------------------------------------
 const PDB_LABEL_MAX_RESOLUTION = 5.0      # PDB used if resolution < this (Å)
-const PDB_DUPLICATE_MIN_OVERLAP = 0.5     # overlap of observed regions for duplicates
 
 """
-    _same_partners(a, b; min_fraction = PDB_CONTACT_HOMO_KMER_MIN_FRACTION)::Bool
+    _remove_duplicate_pdbs(rows, residue_labels; mutated = Set{Int}())
 
-`true` when two partner sets (vectors of partner chain sequences) are the same:
-every sequence of each set matches a sequence of the other set (k-mer fraction
-of the shorter against the longer at least `min_fraction`, so that partially
-observed copies of the same chain match). Two empty sets are the same.
+Split the used contacts `rows` of one entry into `(kept, duplicate_of)`: entries
+are visited from the most observed residues (mismatches not in `mutated`
+excluded) to the fewest, then by resolution (missing last) and PDB code; an
+entry is a duplicate of an already kept entry when both have exactly the same
+contact positions on the DisProt binding residues (label `2`). `duplicate_of`
+maps a dropped PDB code to the kept one.
 """
-function _same_partners(a::AbstractVector{<:AbstractString},
-        b::AbstractVector{<:AbstractString};
-        min_fraction::Real = PDB_CONTACT_HOMO_KMER_MIN_FRACTION)::Bool
-    matches(x, y) = length(x) <= length(y) ? _kmer_fraction(x, y) >= min_fraction :
-                    _kmer_fraction(y, x) >= min_fraction
-    all(x -> any(y -> matches(x, y), b), a) && all(y -> any(x -> matches(x, y), a), b)
-end
-
-"""
-    _remove_duplicate_pdbs(rows, n_positions; min_overlap = PDB_DUPLICATE_MIN_OVERLAP)
-
-Split used contacts `rows` of one protein into `(kept, duplicate_of)`: entries
-are visited from the most observed residues (mismatches excluded) to the
-fewest, then by resolution (missing last) and PDB code; an entry is a duplicate
-of an already kept entry with the same partners (`_same_partners` on
-`partner_sequences`) whose observed region overlaps at least `min_overlap` of
-the smaller region. `duplicate_of` maps a dropped PDB code to the kept one.
-"""
-function _remove_duplicate_pdbs(rows, n_positions::Integer;
-        min_overlap::Real = PDB_DUPLICATE_MIN_OVERLAP)
+function _remove_duplicate_pdbs(rows, residue_labels::AbstractVector{<:Integer};
+        mutated::AbstractSet{<:Integer} = Set{Int}())
+    n_positions = length(residue_labels)
     entries = map(rows) do row
-        mismatches = Set(_parse_residue_ranges(row.mismatch_positions))
+        ignored = setdiff(Set(_parse_residue_ranges(row.mismatch_positions)), mutated)
         observed = Set(p
         for p in _parse_residue_ranges(row.resolved_positions)
-        if 1 <= p <= n_positions && !(p in mismatches))
-        partners = ismissing(row.partner_sequences) ? String[] :
-                   String.(split(row.partner_sequences, ";"; keepempty = false))
+        if 1 <= p <= n_positions && !(p in ignored))
+        contacts = Set(p
+        for p in _parse_residue_ranges(row.contact_positions)
+        if p in observed && residue_labels[p] == _RESIDUE_LABEL_BINDING)
         resolution = ismissing(row.resolution) || isnan(row.resolution) ? Inf :
                      Float64(row.resolution)
-        (row = row, observed = observed, partners = partners, resolution = resolution)
+        (row = row, observed = observed, contacts = contacts, resolution = resolution)
     end
     sort!(entries; by = e -> (-length(e.observed), e.resolution, String(e.row.PDB)))
     kept = eltype(entries)[]
     duplicate_of = Dict{String, String}()
     for entry in entries
-        index = findfirst(kept) do other
-            smaller = min(length(entry.observed), length(other.observed))
-            smaller > 0 &&
-                length(intersect(entry.observed, other.observed)) >=
-                min_overlap * smaller &&
-                _same_partners(entry.partners, other.partners)
-        end
+        index = findfirst(other -> other.contacts == entry.contacts, kept)
         if index === nothing
             push!(kept, entry)
         else
@@ -83,6 +66,18 @@ function _remove_duplicate_pdbs(rows, n_positions::Integer;
         end
     end
     ([entry.row for entry in kept], duplicate_of)
+end
+
+"""
+    _binding_region_mutations(mutations, protected)
+
+Mutations (`(reference, position, observed)`, see `_parse_mutations`) of a
+contacts row on the `protected` positions (DisProt binding region ± flank).
+"""
+function _binding_region_mutations(mutations, protected::AbstractVector{Bool})
+    [m
+     for m in _parse_mutations(mutations)
+     if 1 <= m[2] <= length(protected) && protected[m[2]]]
 end
 
 """
@@ -164,7 +159,9 @@ end
 Return the empty output table (schema) of `build_aggregated_labels_table`.
 """
 function _empty_aggregated_labels_table()::DataFrame
-    DataFrame(protein_disprot_id = String[], protein_id = String[], n_pdb = Int[],
+    DataFrame(protein_disprot_id = String[], protein_id = String[], entry_id = String[],
+        state = String[], details = Union{Missing, String}[], sequence = String[],
+        n_pdb = Int[],
         pdb_ids = String[], has_uniprot = Bool[], disprot = String[], uniprot = String[],
         pdb_N = String[], Label_PDB = String[],
         Label_PDB_disorder = String[], Label_PDB_binding = String[],
@@ -174,10 +171,13 @@ end
 
 """
     _protein_aggregated_labels_row(protein_disprot_id, protein_id, residue_labels,
-        uniprot_positions, pdb_rows)
+        uniprot_positions, pdb_rows; sequence, details = missing,
+        pdb_binding_scope = :binding)
 
-Aggregate one protein. `pdb_rows` are the contacts-table rows of the PDB
-entries kept for this protein. The PDB binding vote is given on DisProt binding
+Aggregate one entry of a protein. `pdb_rows` are the contacts-table rows of the
+PDB entries kept for this entry; `details` its mutations (`missing`: canonical
+entry). Mismatched residues are not counted, except the mutations of the entry;
+UniProt binding sites give no vote on mutated residues. The PDB binding vote is given on DisProt binding
 residues (`pdb_binding_scope = :binding`, label `2`) or on all DisProt
 disordered residues (`:disorder`, labels `1`/`2`); other disordered residues
 get `Label_PDB = 1` and no `Label_PDB_binding`. Returns `nothing` when no PDB
@@ -189,6 +189,8 @@ function _protein_aggregated_labels_row(
         residue_labels::AbstractVector{<:Integer},
         uniprot_positions::AbstractVector{<:Integer},
         pdb_rows;
+        sequence::AbstractString = "",
+        details::Union{Missing, AbstractString} = missing,
         pdb_binding_scope::Symbol = :binding
 )
     pdb_binding_scope in (:binding, :disorder) || throw(ArgumentError(
@@ -200,11 +202,12 @@ function _protein_aggregated_labels_row(
     in_scope = pdb_binding_scope == :binding ?
                [label == _RESIDUE_LABEL_BINDING for label in residue_labels] : in_idr
 
+    mutated = Set(_mutated_positions(details))
     pdb_n, pdb_x = zeros(Int, n_positions), zeros(Int, n_positions)
     used_pdbs = String[]
     for row in pdb_rows
-        # Mismatched (mutated) residues are not counted.
-        mismatches = Set(_parse_residue_ranges(row.mismatch_positions))
+        # Mismatched residues are not counted, except the entry mutations.
+        mismatches = setdiff(Set(_parse_residue_ranges(row.mismatch_positions)), mutated)
         resolved = filter(p -> 1 <= p <= n_positions && !(p in mismatches),
             _parse_residue_ranges(row.resolved_positions))
         isempty(resolved) && continue
@@ -224,6 +227,10 @@ function _protein_aggregated_labels_row(
     for position in uniprot_positions
         1 <= position <= n_positions && (uniprot[position] = 2.0)
     end
+    # UniProt annotates the canonical sequence: no vote on mutated residues.
+    for position in mutated
+        1 <= position <= n_positions && (uniprot[position] = NaN)
+    end
 
     pdb_p = [n > 0 ? x / n : NaN for (n, x) in zip(pdb_n, pdb_x)]
     pdb_labels = _source_labels(disprot, in_idr, pdb_n .> 0,
@@ -234,10 +241,17 @@ function _protein_aggregated_labels_row(
         pdb_labels.label[position] = 1.0
         pdb_labels.binding[position] = NaN
     end
-    uniprot_labels = _source_labels(disprot, in_idr, fill(has_uniprot, n_positions),
-        [Float64(u == 2.0) for u in uniprot])
+    uniprot_labels = _source_labels(disprot, in_idr,
+        [has_uniprot && !isnan(u) for u in uniprot], [Float64(u == 2.0) for u in uniprot])
 
+    is_mutation = !ismissing(details)
     (protein_disprot_id = String(protein_disprot_id), protein_id = String(protein_id),
+        entry_id = is_mutation ? _mutation_entry_id(protein_id, details) :
+                   String(protein_id),
+        state = is_mutation ? ENTRY_STATE_MUTATION : ENTRY_STATE_CANONICAL,
+        details = is_mutation ? String(details) : missing,
+        sequence = is_mutation ? _apply_mutations(uppercase(sequence), details) :
+                   uppercase(sequence),
         n_pdb = length(used_pdbs), pdb_ids = join(sort!(used_pdbs), ";"),
         has_uniprot = has_uniprot, disprot = _format_label_vector(disprot),
         uniprot = _format_label_vector(uniprot),
@@ -256,32 +270,38 @@ end
         keep_no_info = true, keep_pdb_without_partner = false,
         min_identity = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank = BINDING_REGION_FLANK, remove_duplicates = true,
-        duplicate_min_overlap = PDB_DUPLICATE_MIN_OVERLAP,
         pdb_binding_scope = :binding)
 
 Aggregate DisProt labels, UniProt binding sites (`build_uniprot_binding_sites_table`)
-and PDB contacts (`build_pdb_contacts_table`) into one row per DisProt protein.
+and PDB contacts (`build_pdb_contacts_table`) into one row per entry: the
+`canonical` entry of a DisProt protein and one `mutation` entry per set of
+mutations seen in its PDB structures.
 
 PDB entries are used when their `status` is `ok` (or `no_heteromeric_partner`
 with `keep_pdb_without_partner = true`, counting observed residues without
 contact) and they pass the quality filter (`resolution < max_resolution`;
 entries without resolution or absent from the quality table are kept unless
-`keep_no_resolution` / `keep_no_info` are `false`). Entries whose PDB/UniProt
-sequence `identity` is below `min_identity`, or with a mismatched residue on the
-DisProt binding region extended by `binding_flank` residues on each side, are
-not used; other mismatched residues are not counted. With `remove_duplicates`,
-entries with the same partners in contact and overlapping observed regions are
+`keep_no_resolution` / `keep_no_info` are `false`) and the overall PDB/UniProt
+sequence `identity` (`min_identity`). PDB entries identical to UniProt on the
+DisProt binding region extended by `binding_flank` residues on each side go to
+the `canonical` entry; the others are grouped by their mutations there
+(`mutations` column of the contacts table), each group giving a `mutation`
+entry (`details`, e.g. `L27P;A30G`; sequence carrying the mutations). Other
+mismatched residues are not counted. With `remove_duplicates`, PDB entries of
+the same entry with exactly the same contacts on DisProt binding residues are
 counted once (`_remove_duplicate_pdbs`): the one with the most observed
 residues, then the best resolution.
 PDB contacts are only counted on DisProt binding residues (label `2`;
 `pdb_binding_scope = :binding`, default) or on all DisProt disordered residues
 (`:disorder`, labels `1`/`2`).
 
-Only proteins with at least one used PDB entry are returned. Returns
-`(table, pdb_log)` where `pdb_log` gives, for every contacts row, whether the
-entry was used and why (`used`, `status:<status>`, `low_quality`,
-`low_identity`, `mutation_in_binding_region`, `no_resolved_position`,
-`duplicate`), with `duplicate_of` the kept entry for duplicates.
+Only entries with at least one used PDB entry are returned. Returns
+`(table, pdb_log)` where `pdb_log` gives, for every contacts row, the entry it
+goes to (`entry_id`, empty when filtered before), whether it was used and why
+(`used`, `status:<status>`, `low_quality`, `low_identity`,
+`ambiguous_mutation` (two residues observed at one mutated position),
+`no_resolved_position`, `duplicate`), with `duplicate_of` the kept entry for
+duplicates.
 """
 function build_aggregated_labels_table(
         dataset::AbstractDataFrame,
@@ -294,40 +314,45 @@ function build_aggregated_labels_table(
         min_identity::Real = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank::Integer = BINDING_REGION_FLANK,
         remove_duplicates::Bool = true,
-        duplicate_min_overlap::Real = PDB_DUPLICATE_MIN_OVERLAP,
         pdb_binding_scope::Symbol = :binding
 )
-    _require_columns(dataset, [:protein_id, :protein_disprot_id, :residue_labels], "dataset")
+    _require_columns(dataset,
+        [:protein_id, :protein_disprot_id, :sequence, :residue_labels], "dataset")
     _require_columns(uniprot_binding_sites, [:protein_id, :residues_binding_in_uniprot],
         "uniprot_binding_sites")
     _require_columns(pdb_contacts,
         [:protein_disprot_id, :protein_id, :PDB, :status, :quality_category, :resolution,
-            :identity, :mismatch_positions, :resolved_positions, :contact_positions,
-            :partner_sequences],
-        "pdb_contacts (rerun 19_pdb_contacts.jl if `mismatch_positions` or `partner_sequences` is missing)")
+            :identity, :mismatch_positions, :mutations, :resolved_positions,
+            :contact_positions],
+        "pdb_contacts (rerun 19_pdb_contacts.jl if `mismatch_positions` or `mutations` is missing)")
 
     labels_by_protein = _dataset_residue_labels_by_protein(dataset)
+    sequence_by_protein = Dict(String(row.protein_id) => string(row.sequence)
+    for row in eachrow(dataset) if !ismissing(row.sequence))
     uniprot_by_protein = Dict(String(row.protein_id) =>
                                   _parse_residue_ranges(row.residues_binding_in_uniprot)
     for row in eachrow(uniprot_binding_sites))
     usable_statuses = keep_pdb_without_partner ? ("ok", "no_heteromeric_partner") : ("ok",)
 
     pdb_log = DataFrame(protein_disprot_id = String[], protein_id = String[],
-        PDB = String[], used = Bool[], reason = String[],
-        duplicate_of = Union{Missing, String}[])
+        entry_id = Union{Missing, String}[], PDB = String[], used = Bool[],
+        reason = String[], duplicate_of = Union{Missing, String}[])
     table = _empty_aggregated_labels_table()
 
     for protein_rows in groupby(DataFrame(pdb_contacts), :protein_id; sort = true)
         protein_id = String(first(protein_rows.protein_id))
         protein_disprot_id = String(first(protein_rows.protein_disprot_id))
         labels = get(labels_by_protein, protein_id, nothing)
-        labels === nothing && continue
+        sequence = get(sequence_by_protein, protein_id, nothing)
+        (labels === nothing || sequence === nothing) && continue
 
         protected = _binding_region_mask(labels; flank = binding_flank)
-        kept = DataFrameRow[]
+        # details (`missing` = canonical) => used contacts rows
+        groups = Dict{Union{Missing, String}, Vector{DataFrameRow}}()
+        log_start = nrow(pdb_log) + 1
         for row in eachrow(protein_rows)
-            mismatches = filter(p -> 1 <= p <= length(labels),
-                _parse_residue_ranges(row.mismatch_positions))
+            mutations = _binding_region_mutations(row.mutations, protected)
+            positions = [m[2] for m in mutations]
             reason = if !(row.status in usable_statuses)
                 "status:$(row.status)"
             elseif !_passes_pdb_quality(row.quality_category, row.resolution;
@@ -337,36 +362,52 @@ function build_aggregated_labels_table(
             elseif ismissing(row.identity) || isnan(row.identity) ||
                    row.identity < min_identity
                 "low_identity"
-            elseif any(p -> protected[p], mismatches)
-                "mutation_in_binding_region"
+            elseif !allunique(positions)
+                "ambiguous_mutation"
             elseif ismissing(row.resolved_positions)
                 "no_resolved_position"
             else
                 "used"
             end
-            push!(pdb_log, (protein_disprot_id, protein_id, String(row.PDB),
-                reason == "used", reason, missing))
-            reason == "used" && push!(kept, row)
-        end
-        if remove_duplicates && length(kept) > 1
-            kept, duplicate_of = _remove_duplicate_pdbs(kept, length(labels);
-                min_overlap = duplicate_min_overlap)
-            for log_index in (nrow(pdb_log) - nrow(protein_rows) + 1):nrow(pdb_log)
-                kept_pdb = get(duplicate_of, pdb_log.PDB[log_index], nothing)
-                kept_pdb === nothing && continue
-                pdb_log.used[log_index] = false
-                pdb_log.reason[log_index] = "duplicate"
-                pdb_log.duplicate_of[log_index] = kept_pdb
-            end
+            details = isempty(mutations) ? missing :
+                      join(
+                ["$(r)$(p)$(o)" for (r, p, o) in sort(mutations; by = m -> m[2])],
+                ";")
+            entry_id = reason != "used" ? missing :
+                       ismissing(details) ? protein_id :
+                       _mutation_entry_id(protein_id, details)
+            push!(pdb_log,
+                (protein_disprot_id, protein_id, entry_id, String(row.PDB),
+                    reason == "used", reason, missing))
+            reason == "used" && push!(get!(groups, details, DataFrameRow[]), row)
         end
 
-        aggregated = _protein_aggregated_labels_row(protein_disprot_id, protein_id, labels,
-            get(uniprot_by_protein, protein_id, Int[]), kept;
-            pdb_binding_scope = pdb_binding_scope)
-        aggregated === nothing || push!(table, aggregated)
+        for details in sort!(collect(keys(groups)); by = d -> (
+            !ismissing(d), coalesce(d, "")))
+            kept = groups[details]
+            mutated = Set(_mutated_positions(details))
+            if remove_duplicates && length(kept) > 1
+                kept, duplicate_of = _remove_duplicate_pdbs(kept, labels; mutated = mutated)
+                for log_index in log_start:nrow(pdb_log)
+                    kept_pdb = get(duplicate_of, pdb_log.PDB[log_index], nothing)
+                    (kept_pdb === nothing || !pdb_log.used[log_index]) && continue
+                    isequal(pdb_log.entry_id[log_index],
+                        ismissing(details) ? protein_id :
+                        _mutation_entry_id(protein_id, details)) || continue
+                    pdb_log.used[log_index] = false
+                    pdb_log.reason[log_index] = "duplicate"
+                    pdb_log.duplicate_of[log_index] = kept_pdb
+                end
+            end
+            aggregated = _protein_aggregated_labels_row(protein_disprot_id, protein_id,
+                labels, get(uniprot_by_protein, protein_id, Int[]), kept;
+                sequence = sequence, details = details,
+                pdb_binding_scope = pdb_binding_scope)
+            aggregated === nothing || push!(table, aggregated)
+        end
     end
 
-    sort!(table, [:protein_disprot_id, :protein_id])
+    sort!(table, [:protein_disprot_id, :protein_id, :state, :entry_id])
     sort!(pdb_log, [:protein_disprot_id, :protein_id, :PDB])
     (table = table, pdb_log = pdb_log)
 end
@@ -381,11 +422,13 @@ UniProt sequence (`NaN` = not covered).
 const _AGGREGATED_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
-    "n_pdb" => "number of PDB entries used (status and quality filters passed, at least one observed residue)",
+    _DATASET_ENTRY_COLUMN_DEFINITIONS...,
+    "sequence" => "sequence of the entry (UniProt sequence; with the mutations of `details` for a `mutation` entry)",
+    "n_pdb" => "number of PDB entries used for the entry (filters passed, duplicates removed, at least one observed residue)",
     "pdb_ids" => "PDB entries used (`;`-separated)",
     "has_uniprot" => "`true` when the protein has UniProt binding sites on disordered residues",
     "disprot" => "DisProt residue labels (`0`/`1`/`2`)",
-    "uniprot" => "UniProt track: `2` in a binding site, `0` elsewhere, `NaN` if no UniProt annotation",
+    "uniprot" => "UniProt track: `2` in a binding site, `0` elsewhere, `NaN` if no UniProt annotation (and on mutated residues of a `mutation` entry)",
     "pdb_N" => "number of used PDB entries where the residue is observed",
     "Label_PDB" => "`0` ordered, `1 + p_pdb` on DisProt binding residues (all disordered residues with `--pdb_binding_scope disorder`), `1` on the other disordered residues; residues observed in at least one used PDB",
     "Label_PDB_disorder" => "`0`/`1` DisProt disorder on residues observed in at least one used PDB",

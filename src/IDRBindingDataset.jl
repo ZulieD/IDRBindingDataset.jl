@@ -92,8 +92,10 @@ export PDB_CONTACT_MIN_MAPPING_IDENTITY
 export read_pdb_quality_table
 export build_pdb_contacts_table
 export PDB_LABEL_MAX_RESOLUTION
-export PDB_DUPLICATE_MIN_OVERLAP
 export build_aggregated_labels_table
+export ENTRY_STATE_CANONICAL
+export ENTRY_STATE_MUTATION
+export build_dataset_entries
 export BMRB_API_URL
 export fetch_bmrb_uniprot_mapping
 export parse_bmrb_uniprot_mapping
@@ -135,6 +137,7 @@ include("sifts_residue_mapping.jl")
 include("pdb_missing_residues.jl")
 include("uniprot_binding_sites.jl")
 include("pdb_contacts.jl")
+include("dataset_entries.jl")
 include("aggregated_labels.jl")
 include("bmrb_mapping.jl")
 include("chemical_shift_labels.jl")

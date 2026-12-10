@@ -20,8 +20,10 @@ using IDRBindingDataset:
                          remove_files
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
+# Dataset entries of 20_aggregated_labels.jl: every dataset protein (canonical)
+# plus the mutation entries seen in PDB structures, each with its sequence.
 const DEFAULT_DATASET_PATH = normpath(joinpath(
-    REPO_ROOT, "data", "dataset", "cluster_dataset_labels.csv.gz"))
+    REPO_ROOT, "data", "derived", "aggregated_labels", "dataset_entries.csv.gz"))
 const DEFAULT_CACHE_DIR = normpath(joinpath(REPO_ROOT, "data", "scratch", "bmrb_cache"))
 const DEFAULT_OUTPUT_DIR = normpath(joinpath(
     REPO_ROOT, "data", "derived", "disprot_bmrb_mapping"))
@@ -40,7 +42,9 @@ describe each assigned chemical-shift list: matched entity, free / bound /
 homo-oligomer state, partner molecules, sample conditions (pH, temperature,
 ionic strength), buffer, solvent, spectrometer and shift counts. One row per
 (DisProt protein, BMRB entry, shift list), keyed by `protein_disprot_id` and
-`protein_id`. Nothing is filtered: the comparison of free and bound states is
+`protein_id` (`entry_id = protein_id`: canonical entries only; the BMRB entity
+is aligned on the UniProt sequence, its variants are read by
+22_chemical_shift_labels.jl). Nothing is filtered: the comparison of free and bound states is
 done in a later step.
 
 The UniProt -> BMRB mapping and every entry are downloaded from the BMRB API
@@ -50,7 +54,7 @@ Run from repository root:
   julia scripts/21_disprot_bmrb_mapping.jl
 
 Complete example:
-  julia scripts/21_disprot_bmrb_mapping.jl --dataset_path data/dataset/cluster_dataset_labels.csv.gz --cache_dir data/scratch/bmrb_cache --output_dir data/derived/disprot_bmrb_mapping --output_filename disprot_bmrb_mapping.csv.gz
+  julia scripts/21_disprot_bmrb_mapping.jl --dataset_path data/derived/aggregated_labels/dataset_entries.csv.gz --cache_dir data/scratch/bmrb_cache --output_dir data/derived/disprot_bmrb_mapping --output_filename disprot_bmrb_mapping.csv.gz
 
 The script activates and instantiates `scripts/Project.toml` internally.
 """,
@@ -58,7 +62,7 @@ The script activates and instantiates `scripts/Project.toml` internally.
 
     @add_arg_table! settings begin
         "--dataset_path"
-        help = "Input final dataset CSV (gzip)."
+        help = "Dataset entries CSV (gzip) from 20_aggregated_labels.jl (the final dataset CSV also works: canonical entries only)."
         arg_type = String
         default = DEFAULT_DATASET_PATH
         "--cache_dir"
@@ -112,7 +116,10 @@ function main()
     _write_artifact_readme(readme_path;
         title = "DisProt To BMRB Mapping With NMR Experiment Metadata",
         description = """
-One row per (DisProt protein, BMRB entry, assigned chemical-shift list). BMRB
+One row per (DisProt protein, BMRB entry, assigned chemical-shift list); only the
+canonical entries of the dataset entries file are used (UniProt sequence; the
+variants of the BMRB entities give the mutation entries in
+22_chemical_shift_labels.jl). BMRB
 entries come from the BMRB UniProt -> BMRB mapping and are read from the BMRB
 API v2 (NMR-STAR JSON). The BMRB entity aligned best to the UniProt sequence is
 taken as the protein; the other molecules of the sample assembly are its

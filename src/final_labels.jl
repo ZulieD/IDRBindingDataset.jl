@@ -22,6 +22,11 @@ using DataFrames
 #     0 on the other DisProt disordered residues).
 # Final label = d + b in [0, 2]: 0 ordered, 1 disordered, 2 disordered binding.
 # Residues ordered for every disorder source (d = 0) get 0 and no binding value.
+# One row per dataset entry (canonical protein or mutation entry of
+# 20_aggregated_labels.jl / 22_chemical_shift_labels.jl): PDB, chemical-shift
+# and SLiM vectors are read for
+# the entry (`entry_id`); UniProt sites (annotated on the UniProt sequence) give
+# no vote on the mutated residues of a mutation entry.
 # ---------------------------------------------------------------------------
 
 """
@@ -111,14 +116,14 @@ end
 """
     _binding_vectors_by_protein(table, column, name)
 
-Map `protein_id` to the parsed binding vector of `column` (written by
-`_format_label_vector`).
+Map the entry (`entry_id`, or `protein_id` for a table without entries) to the
+parsed binding vector of `column` (written by `_format_label_vector`).
 """
 function _binding_vectors_by_protein(
         table::AbstractDataFrame, column::Symbol, name::AbstractString
 )::Dict{String, Vector{Float64}}
     _require_columns(table, [:protein_id, column], name)
-    Dict(String(row.protein_id) => _parse_label_vector(string(row[column]))
+    Dict(_entry_id(row) => _parse_label_vector(string(row[column]))
     for row in eachrow(table) if !ismissing(row[column]))
 end
 
@@ -130,7 +135,10 @@ Combine DisProt labels, UniProt binding sites (script 18), PDB contacts
 (`Label_PDB_binding` of script 20), chemical shifts
 (`Label_chemical_shift_disorder` and `Label_chemical_shift_binding` of script
 22) and SLiMs (`Label_SLiM` of script 23) into final residue labels, one row
-per dataset protein.
+per dataset entry (`dataset` from `build_dataset_entries`: canonical proteins
+and mutation entries; PDB, chemical-shift and SLiM vectors are matched on
+`entry_id`, UniProt binding sites on `protein_id` and not used on mutated
+residues).
 
 Disorder `d` is the mean of the DisProt (`0`/`1`) and NMR disorder votes.
 On residues with `d > 0`, binding `b = x / n` where `n` is the number of
@@ -171,9 +179,11 @@ function build_final_labels_table(
     slim_by_protein = _binding_vectors_by_protein(slim_labels, :Label_SLiM, "slim_labels")
 
     table = DataFrame(protein_disprot_id = String[], protein_id = String[],
+        entry_id = String[], state = String[], details = Union{Missing, String}[],
         Label_aggregate_all = String[], Label_aggregate_all_disorder = String[],
         Label_aggregate_all_binding = String[])
     sources = DataFrame(protein_disprot_id = String[], protein_id = String[],
+        entry_id = String[], state = String[], details = Union{Missing, String}[],
         sources = String[], n_disordered = Int[], n_partial_disorder = Int[],
         n_nmr_only_disorder = Int[], n_1_source = Int[],
         n_2_sources = Int[], n_3_sources = Int[], n_4_sources = Int[],
@@ -182,15 +192,21 @@ function build_final_labels_table(
     for row in eachrow(dataset)
         ismissing(row.residue_labels) && continue
         protein_id = String(row.protein_id)
+        entry = _entry_columns(row)
         residue_labels = _decode_residue_labels(string(row.residue_labels))
         n_positions = length(residue_labels)
 
+        # UniProt annotates the UniProt sequence: no vote on mutated residues.
+        mutated = Set(_mutated_positions(entry.details))
+        uniprot_vector = _uniprot_binding_vector(
+            [p for p in get(uniprot_by_protein, protein_id, Int[]) if !(p in mutated)],
+            n_positions)
         bindings = Union{Nothing, Vector{Float64}}[
-            _uniprot_binding_vector(get(uniprot_by_protein, protein_id, Int[]), n_positions),
-            get(pdb_by_protein, protein_id, nothing),
-            get(nmr_by_protein, protein_id, nothing),
-            get(slim_by_protein, protein_id, nothing)]
-        nmr_disorder = get(nmr_disorder_by_protein, protein_id, nothing)
+            uniprot_vector,
+            get(pdb_by_protein, entry.entry_id, nothing),
+            get(nmr_by_protein, entry.entry_id, nothing),
+            get(slim_by_protein, entry.entry_id, nothing)]
+        nmr_disorder = get(nmr_disorder_by_protein, entry.entry_id, nothing)
         labels = _final_residue_labels(residue_labels, bindings;
             nmr_disorder = nmr_disorder)
 
@@ -208,11 +224,11 @@ function build_final_labels_table(
                           for label in residue_labels]
 
         push!(table,
-            (String(row.protein_disprot_id), protein_id,
+            (String(row.protein_disprot_id), protein_id, entry...,
                 _format_label_vector(labels.label), _format_label_vector(labels.disorder),
                 _format_label_vector(labels.binding)))
         push!(sources,
-            (String(row.protein_disprot_id), protein_id, join(available, ";"),
+            (String(row.protein_disprot_id), protein_id, entry..., join(available, ";"),
                 count(>(0), labels.disorder), count(d -> 0 < d < 1, labels.disorder),
                 count(p -> labels.disorder[p] > 0 && !in_disprot_idr[p], 1:n_positions),
                 count(==(1), labels.n_sources),
@@ -220,8 +236,8 @@ function build_final_labels_table(
                 count(==(4), labels.n_sources), count(==(5), labels.n_sources)))
     end
 
-    sort!(table, [:protein_disprot_id, :protein_id])
-    sort!(sources, [:protein_disprot_id, :protein_id])
+    sort!(table, [:protein_disprot_id, :protein_id, :state, :entry_id])
+    sort!(sources, [:protein_disprot_id, :protein_id, :state, :entry_id])
     (table = table, sources = sources)
 end
 
@@ -235,6 +251,7 @@ sequence.
 const _FINAL_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
+    _DATASET_ENTRY_COLUMN_DEFINITIONS...,
     "Label_aggregate_all" => "`Label_aggregate_all_disorder + Label_aggregate_all_binding` in `[0, 2]`: `0` ordered, `1` disordered, `2` disordered binding (all sources agree); `0` where no source calls the residue disordered",
     "Label_aggregate_all_disorder" => "`d` in `[0, 1]`: mean disorder vote of DisProt (`0`/`1`) and NMR (`Label_chemical_shift_disorder`, when evaluable); e.g. `0.5` when DisProt calls the residue disordered and NMR ordered",
     "Label_aggregate_all_binding" => "`b` in `[0, 1]` on residues with `d > 0`: mean binding vote of the covering sources (DisProt `0`/`1`, UniProt `1` inside its binding sites only (not counted elsewhere), `Label_PDB_binding`, `Label_chemical_shift_binding`, `Label_SLiM`); `NaN` where `d = 0`"
@@ -248,6 +265,7 @@ Data dictionary of the per-protein source table returned by `build_final_labels_
 const _FINAL_LABEL_SOURCES_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein",
     "protein_id" => "UniProt accession of the dataset protein",
+    _DATASET_ENTRY_COLUMN_DEFINITIONS...,
     "sources" => "sources with at least one covered residue (`disprot`, `uniprot` = has a binding site, `pdb`, `chemical_shift`, `slim` = has an ELM instance; `;`-separated)",
     "n_disordered" => "residues called disordered by at least one source (`d > 0`)",
     "n_partial_disorder" => "residues where DisProt and NMR disagree on disorder (`0 < d < 1`)",

@@ -21,8 +21,11 @@ using IDRBindingDataset:
                          remove_files
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
+# Dataset entries of 22_chemical_shift_labels.jl: every dataset protein
+# (canonical) plus the mutation entries seen in PDB structures (script 20) or
+# BMRB entities (script 22), each with its sequence.
 const DEFAULT_DATASET_PATH = normpath(joinpath(
-    REPO_ROOT, "data", "dataset", "cluster_dataset_labels.csv.gz"))
+    REPO_ROOT, "data", "derived", "chemical_shift_labels", "dataset_entries.csv.gz"))
 const DEFAULT_INSTANCES_PATH = normpath(joinpath(
     REPO_ROOT, "data", "scratch", "elm", "instances.tsv"))
 # ELM-derived data stays in scratch (not versioned), like 13_mapping_elm_motifs.jl.
@@ -38,8 +41,10 @@ Parse command-line options for the SLiM label script.
 function parse_command_line(args)
     settings = ArgParseSettings(
         description = """
-Short linear motif (SLiM) evidence from ELM for each dataset protein, keyed by
-`protein_disprot_id` and `protein_id`. Only annotated ELM instances validated as
+Short linear motif (SLiM) evidence from ELM for each dataset entry, keyed by
+`protein_disprot_id`, `protein_id` and `entry_id` (canonical protein or mutation
+entry; a mutation entry gets the instances of its protein, a mutation may sit
+on the motif that mediates the binding). Only annotated ELM instances validated as
 true positives (`InstanceLogic`, see `--instance_logic`) are used; ELM class
 regexes are not (too many chance matches). `Label_SLiM` is 1 inside an instance
 lying entirely in a DisProt disordered region (labels 1 or 2), 0 on the other
@@ -53,7 +58,7 @@ Run from repository root:
   julia scripts/23_slim_motifs.jl
 
 Complete example:
-  julia scripts/23_slim_motifs.jl --dataset_path data/dataset/cluster_dataset_labels.csv.gz --instances_path data/scratch/elm/instances.tsv --elm_types LIG,DOC,DEG --instance_logic "true positive" --output_dir data/scratch/elm/slim_labels
+  julia scripts/23_slim_motifs.jl --dataset_path data/derived/chemical_shift_labels/dataset_entries.csv.gz --instances_path data/scratch/elm/instances.tsv --elm_types LIG,DOC,DEG --instance_logic "true positive" --output_dir data/scratch/elm/slim_labels
 
 The script activates and instantiates `scripts/Project.toml` internally.
 """,
@@ -61,7 +66,7 @@ The script activates and instantiates `scripts/Project.toml` internally.
 
     @add_arg_table! settings begin
         "--dataset_path"
-        help = "Input final dataset CSV (gzip)."
+        help = "Dataset entries CSV (gzip) from 22_chemical_shift_labels.jl (or 20_aggregated_labels.jl; the final dataset CSV also works: canonical entries only)."
         arg_type = String
         default = DEFAULT_DATASET_PATH
         "--instances_path"
@@ -119,7 +124,7 @@ function main()
     _write_artifact_readme(readme_path;
         title = "Short Linear Motif (SLiM) Residue Labels From ELM",
         description = """
-One row per dataset protein. `Label_SLiM` has one value per residue of the
+One row per dataset entry (canonical protein or mutation entry of 20_aggregated_labels.jl; a mutation entry gets the instances of its protein). `Label_SLiM` has one value per residue of the
 UniProt sequence: `1` inside an annotated ELM instance of the protein
 (`InstanceLogic` $(join(options.instance_logic, ", "))) lying entirely in a
 DisProt disordered region (labels `1` or `2`); `0` on the other DisProt
@@ -131,16 +136,16 @@ versioned.
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "23_slim_motifs.jl")),
         inputs = ["Dataset" => _relpath_from_repo(options.dataset_path),
             "ELM instances" => _relpath_from_repo(options.instances_path)],
-        outputs = [DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) proteins",
-            "Proteins with an ELM instance in a disordered region" => with_instances,
+        outputs = [DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries",
+            "Entries with an ELM instance in a disordered region" => with_instances,
             "Annotated instances" => sum(table.n_instances; init = 0),
             "SLiM residues (label 1)" => n_slim_residues],
         parameters = ["ELM class types" => join(options.elm_types, ","),
             "Kept InstanceLogic" => join(options.instance_logic, ", ")],
         columns = _SLIM_LABELS_COLUMN_DEFINITIONS)
 
-    println("SLiM labels written to $(output_path) (proteins=$(nrow(table))).")
-    println("  proteins with an ELM instance in a disordered region: $(with_instances)")
+    println("SLiM labels written to $(output_path) (entries=$(nrow(table))).")
+    println("  entries with an ELM instance in a disordered region: $(with_instances)")
     println("  annotated instances: $(sum(table.n_instances; init = 0)), SLiM residues: $(n_slim_residues)")
     nothing
 end

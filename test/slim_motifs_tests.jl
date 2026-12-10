@@ -27,7 +27,8 @@ end
             "true positive", "true positive", "unknown", "true positive"])
 
     table = build_slim_labels_table(dataset, elm_instances; logger = _ -> nothing)
-    @test names(table) == ["protein_disprot_id", "protein_id", "n_instances",
+    @test names(table) == ["protein_disprot_id", "protein_id", "entry_id", "state",
+        "details", "n_instances",
         "instances", "slim_positions", "Label_SLiM"]
     p1 = table[1, :]
     # Kept: DOC_a 11-13 (binding region) and LIG_b 5-7 (disordered, label 1).
@@ -55,4 +56,17 @@ end
     @test with_mod.instances[1] == "MOD_d:9-12"
     @test with_mod.n_instances[2] == 0
     @test isequal(_parse_label_vector(with_mod.Label_SLiM[2]), [NaN, NaN, 0.0, 0.0])
+
+    # Mutation entry (P12A): it gets the instances of its protein.
+    entries = DataFrame(protein_id = ["P1", "P1"], protein_disprot_id = ["DP1", "DP1"],
+        entry_id = ["P1_P12A", "P1"], state = ["mutation", "canonical"],
+        details = [missing, missing], sequence = [
+            "MKTAYIAKRPLAPLAAAA", "MKTAYIAKRPLPPLAAAA"],
+        residue_labels = fill("000011112222222000", 2))
+    entries.details = Union{Missing, String}["P12A", missing]
+    mutant = build_slim_labels_table(entries, elm_instances; logger = _ -> nothing)
+    @test mutant.entry_id == ["P1", "P1_P12A"]
+    @test isequal(mutant.details, [missing, "P12A"])
+    @test mutant.instances == ["LIG_b:5-7;DOC_a:11-13", "LIG_b:5-7;DOC_a:11-13"]
+    @test _parse_label_vector(mutant.Label_SLiM[2])[11:13] == [1.0, 1.0, 1.0]
 end

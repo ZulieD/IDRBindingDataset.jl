@@ -15,9 +15,11 @@ cd /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl || exit 1
 "$JULIA" --version
 # Add `--download_missing` if the node has internet access (RCSB / EBI), and
 # `--pdb_quality_path` to copy METHOD/RESOLUTION into the output.
+# New checkpoint folder: the old checkpoints have no `mutations` column
+# (data/scratch/checkpoints/19_pdb_contacts can be deleted).
 "$JULIA" --threads="${SLURM_CPUS_PER_TASK}" scripts/19_pdb_contacts.jl \
     --mmcif_dir /alpha/database/pdb/mmcif_files \
     --sifts_xml_dir /alpha/database/sift_new-2025-10-27/sift_files \
     --pdb_quality_path /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/AlphaConformerBenchmark/scripts/csv/pdb_information_details_V2_10_2026.csv \
-    --checkpoint_dir data/scratch/checkpoints/19_pdb_contacts \
+    --checkpoint_dir data/scratch/checkpoints/19_pdb_contacts_mutations \
     --batch_size 50

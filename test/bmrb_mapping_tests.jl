@@ -153,7 +153,7 @@ end
 
     no_shifts = _bmrb_entry_rows("DP1", "P1", F.PROTEIN, "90004",
         F.entry("90004"; with_shifts = false))
-    @test only(no_shifts.status) == "no_shift_list"
+    @test only(no_shifts.status) == "no_assigned_chemical_shifts"
     @test only(no_shifts.state) == "free"
 end
 

@@ -1,0 +1,635 @@
+
+================================================================================
+DisProt (final dataset)  (data/dataset/cluster_dataset_labels.csv.gz)
+================================================================================
+3199 rows × 20 columns
+Rows with at least one missing value: 2791 / 3199 (complete rows: 408)
+Missing values per column:
+  protein_oldest_pdb_release_date 418
+  cluster_fixed_dataset_label     440
+  protein_elm_clusters            2757
+
+Example rows (5 without missing value):
+5×20 DataFrame
+ Row │ protein_id  global_representative_id  local_representative_id  final_cluster_id  protein_disprot_id  protein_has_idr_binding_annotation  protein_oldest_pdb_release_date  protein_has_pdb_structure  protein_has_missing_pdb_release_date  protein_in_caid2  protein_in_caid3  protein_in_af2_training_set  cluster_in_af2_training_set  cluster_in_caid2  cluster_in_caid3  cluster_fixed_dataset_label  protein_elm_clusters    cluster_dataset_label  sequence                                   residue_labels
+     │ String      String                    String                   String            String              String                              Union{Missing, String}           String                     String                                String            String            String                       String                       String            String            Union{Missing, String}       Union{Missing, String}  String                 String                                     String
+─────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ B7UM99      B7UM99                    B7UM99                   cluster_000107    DP04161             true                                2006-04-24                       true                       false                                 false             true              true                         true                         false             true              caid                         1                       testing                MPIGNLGNNVNGNHLIPPAPPLPSQTDGAARGGTGHLISS…  1111111111111111111111111111111111222222…
+   2 │ D0NBE6      D0NBE6                    D0NBE6                   cluster_000127    DP03676             true                                2016-08-03                       true                       false                                 false             false             true                         true                         false             false             training                     1                       training               MRFQSIMMLTITCAGTCLAEGLAPSDQAYRPTMTGLKSRL…  0000000000000000000000000000000000000000…
+   3 │ O00268      O00268                    A0A0B4JDC9               cluster_000006    DP01170             true                                2002-09-26                       true                       false                                 false             false             true                         true                         true              false             caid                         1                       testing                MAAGSDLLDEVFFNSEVDEKVVSDLVGSLESQLAASAAHH…  0000000000000000000000000000000000000000…
+   4 │ O00418      O00418                    O00418                   cluster_000204    DP04157             false                               2016-09-07                       true                       false                                 false             false             true                         true                         false             false             training                     1                       training               MADEDLIFRLEGVDGGQSPRAGHDGDSDGDSDDEEGYFIC…  0000000000000000000000000000000000000000…
+   5 │ O00499      O00499                    O00499                   cluster_000207    DP04169             true                                2003-09-30                       true                       false                                 false             true              true                         true                         false             true              caid                         1                       testing                MAEMGSKGVTAGKIASNVQKKLTRAQEKVLQKLGKADETK…  2222222222222222222222222222222221111111…
+
+================================================================================
+DisProt -> PDB mapping  (data/derived/disprot_pdb_mapping/disprot_pdb_mapping.csv.gz)
+================================================================================
+56147 rows × 11 columns
+Rows with at least one missing value: 2361 / 56147 (complete rows: 53786)
+Missing values per column:
+  CHAIN_KEPT                      3
+  N_MISSING                       2361
+  N_MISSING_DISORDER              2361
+  N_MISSING_DISORDER_BINDING      2361
+
+Example rows (5 without missing value):
+5×11 DataFrame
+ Row │ protein_disprot_id  protein_id  PDB     CHAIN   SP_BEG  SP_END  COMPLETE  CHAIN_KEPT  N_MISSING  N_MISSING_DISORDER  N_MISSING_DISORDER_BINDING
+     │ String              String      String  String  String  String  String    String?     String?    String?             String?
+─────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP03773             A0A024B7W1  5goz    A;B;C   2524    2785    false     A           0          0                   0
+   2 │ DP03773             A0A024B7W1  5gp1    A;B;C   2524    2785    false     A           0          0                   0
+   3 │ DP03773             A0A024B7W1  5h30    D;E;F   216     290     false     D;E;F       0          0                   0
+   4 │ DP03773             A0A024B7W1  5h30    A;B;C   291     794     false     A;B;C       0          0                   0
+   5 │ DP03773             A0A024B7W1  5h32    A;B;C   291     693     false     A;B;C       0          0                   0
+
+================================================================================
+UniProt binding sites  (data/derived/uniprot_binding_sites/uniprot_binding_sites.csv.gz)
+================================================================================
+3199 rows × 6 columns
+Rows with at least one missing value: 3038 / 3199 (complete rows: 161)
+Missing values per column:
+  residues_binding_in_uniprot     3038
+  publication_mention_binding     3038
+
+Example rows (5 without missing value):
+5×6 DataFrame
+ Row │ protein_disprot_id  protein_id  uniprot_entry_found  binding_in_uniprot  residues_binding_in_uniprot  publication_mention_binding
+     │ String              String      String               String              Union{Missing, String}       Union{Missing, String}
+─────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP04369             A0A0H3JPC6  true                 true                207;211-213                  1;1
+   2 │ DP03615             A0A1Y0DDB3  true                 true                59                           0
+   3 │ DP03362             B0Y813      true                 true                127                          0
+   4 │ DP01001             B8YB65      true                 true                32                           1
+   5 │ DP01199             B9KDD4      true                 true                293;319                      1;1
+
+================================================================================
+PDB contacts  (data/derived/pdb_contacts/pdb_contacts.csv.gz)
+================================================================================
+20789 rows × 17 columns
+Rows per `quality_category`:
+  resolved                           19718  (94.8 %)
+  no_resolution                       1070  (5.1 %)
+  absent                                 1  (0.0 %)
+Rows per `status`:
+  no_heteromeric_partner             10118  (48.7 %)
+  ok                                  9696  (46.6 %)
+  no_sifts                             952  (4.6 %)
+  no_mapped_residue                     22  (0.1 %)
+  no_target_chain                        1  (0.0 %)
+Rows with at least one missing value: 20778 / 20789 (complete rows: 11)
+Missing values per column:
+  resolution                      1071
+  chains                          953
+  partner_chains                  11078
+  homo_chains_excluded            20594
+  partner_sequences               11087
+  mismatch_positions              13923
+  mutations                       13923
+  resolved_positions              975
+  contact_positions               11130
+
+Example rows (5 without missing value):
+5×17 DataFrame
+ Row │ protein_disprot_id  protein_id  PDB     method  resolution  quality_category  status  chains   partner_chains  homo_chains_excluded  partner_sequences                          identity            mismatch_positions  mutations          resolved_positions       n_contacts  contact_positions
+     │ String              String      String  String  String?     String            String  String?  String?         String?               String?                                    String              String?             String?            String?                  String      String?
+─────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00074             P03372      6pit    X-RAY   2.25        resolved          ok      A;B      D               C                     KKLHRLQ                                    0.9908883826879271  381;417;537         C381X;C417X;Y537S  307-330;340-460;465-547  16          358-359;361-362;367;372-373;375-377;379-…
+   2 │ DP00137             P01050      1tmt    X-RAY   2.2         resolved          ok      I        L;H             J                     IVEGSDAEIGMSPWQVMLFRKSPQELLCGASLISDRWVLT…  0.5                 47                  K47R               46-47                    2           46-47
+   3 │ DP00410             P12497      6ik9    X-RAY   2.435       resolved          ok      B;D      E;F             A;C                   taatcgccccttcggtgctttgcaccgaaggggggc;tcg…  0.9950738916256158  749;867             C749S;C867S        592-800;818-1014         12          609;853;856;933;977;981-982;1002-1003;10…
+   4 │ DP00410             P12497      6ika    X-RAY   2.598       resolved          ok      B;D      E;F             A;C                   taatcgccccttcggtgctttgcaccgaaggggggc;tcg…  0.9950738916256158  749;867             C749S;C867S        592-800;818-1014         12          609;853;856;933;977;981-982;1002-1003;10…
+   5 │ DP00492             P10275      5jjm    X-RAY   2.15        resolved          ok      A;B;C;D  G;H;I;J         F;K;L;M               SLQFLLD;SLQFLLDT                           0.999001996007984   687                 C687X              669-920                  17          713-714;717-718;721;726-727;731-732;734-…
+
+================================================================================
+Aggregated labels  (data/derived/aggregated_labels/aggregated_labels.csv.gz)
+================================================================================
+853 rows × 18 columns
+Rows per `state`:
+  canonical                            578  (67.8 %)
+  mutation                             275  (32.2 %)
+Rows with at least one missing value: 578 / 853 (complete rows: 275)
+Missing values per column:
+  details                         578
+
+Example rows (5 without missing value):
+5×18 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id               state     details         sequence                                   n_pdb   pdb_ids  has_uniprot  disprot                                    uniprot                                    pdb_N                                      Label_PDB                                  Label_PDB_disorder                         Label_PDB_binding                          Label_Uniprot                              Label_Uniprot_disorder                     Label_Uniprot_binding
+     │ String              String      String                 String    String?         String                                     String  String   String       String                                     String                                     String                                     String                                     String                                     String                                     String                                     String                                     String
+─────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00006             P00004      P00004_E22Q            mutation  E22Q            MGDVEKGKKIFVQKCAQCHTVQKGGKHKTGPNLHGLFGRK…  1       8ZXR     true         [2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…
+   2 │ DP00006             P00004      P00004_K14R_H27N_H34N  mutation  K14R;H27N;H34N  MGDVEKGKKIFVQRCAQCHTVEKGGKNKTGPNLNGLFGRK…  1       4NFG     true         [2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [NaN,1.0,1.0,1.0,1.0,2.0,1.0,1.0,2.0,2.0…  [NaN,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [NaN,0.0,0.0,0.0,0.0,1.0,0.0,0.0,1.0,1.0…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…
+   3 │ DP00012             P13569      P13569_S813X           mutation  S813X           MQRSPLEKASVVSKLFFSWTRPILRKGYRQRLELSDIYQI…  1       9DW9     false        [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   4 │ DP00015             P61926      P61926_N21A_A22C       mutation  N21A;A22C       MTDVETTYADFIASGRTGRRACIHDILVSSASGNSNELAL…  1       4XW6     false        [2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [0.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0,1.0…  [NaN,NaN,NaN,NaN,NaN,1.0,2.0,2.0,1.0,2.0…  [NaN,NaN,NaN,NaN,NaN,1.0,1.0,1.0,1.0,1.0…  [NaN,NaN,NaN,NaN,NaN,0.0,1.0,1.0,0.0,1.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   5 │ DP00015             P61926      P61926_N21A_A22S       mutation  N21A;A22S       MTDVETTYADFIASGRTGRRASIHDILVSSASGNSNELAL…  1       4XW4     false        [2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [0.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0,1.0…  [NaN,NaN,NaN,NaN,NaN,1.0,2.0,2.0,1.0,2.0…  [NaN,NaN,NaN,NaN,NaN,1.0,1.0,1.0,1.0,1.0…  [NaN,NaN,NaN,NaN,NaN,0.0,1.0,1.0,0.0,1.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+
+================================================================================
+Aggregated labels PDB log  (data/derived/aggregated_labels/aggregated_labels_pdb_log.csv.gz)
+================================================================================
+20789 rows × 7 columns
+Rows per `reason`:
+  status:no_heteromeric_partner      10118  (48.7 %)
+  duplicate                           4895  (23.5 %)
+  used                                3816  (18.4 %)
+  status:no_sifts                      952  (4.6 %)
+  low_identity                         505  (2.4 %)
+  low_quality                          478  (2.3 %)
+  status:no_mapped_residue              22  (0.1 %)
+  ambiguous_mutation                     2  (0.0 %)
+  status:no_target_chain                 1  (0.0 %)
+Rows per `used`:
+  false                              16973  (81.6 %)
+  true                                3816  (18.4 %)
+Rows with at least one missing value: 15894 / 20789 (complete rows: 4895)
+Missing values per column:
+  entry_id                        12078
+  duplicate_of                    15894
+
+Example rows (5 without missing value):
+5×7 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id  PDB     used    reason     duplicate_of
+     │ String              String      String?   String  String  String     String?
+─────┼───────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00006             P00004      P00004    5wve    false   duplicate  3jbt
+   2 │ DP00012             P13569      P13569    2lob    false   duplicate  9dw8
+   3 │ DP00012             P13569      P13569    3isw    false   duplicate  9dw8
+   4 │ DP00012             P13569      P13569    5uak    false   duplicate  9dw8
+   5 │ DP00012             P13569      P13569    6gjq    false   duplicate  9dw8
+
+================================================================================
+Dataset entries (PDB mutations, script 20)  (data/derived/aggregated_labels/dataset_entries.csv.gz)
+================================================================================
+3474 rows × 23 columns
+Rows per `state`:
+  canonical                           3199  (92.1 %)
+  mutation                             275  (7.9 %)
+Rows with at least one missing value: 3291 / 3474 (complete rows: 183)
+Missing values per column:
+  details                         3199
+  protein_oldest_pdb_release_date 418
+  cluster_fixed_dataset_label     442
+  protein_elm_clusters            2849
+
+Example rows (5 without missing value):
+5×23 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id      state     details  global_representative_id  local_representative_id  final_cluster_id  protein_has_idr_binding_annotation  protein_oldest_pdb_release_date  protein_has_pdb_structure  protein_has_missing_pdb_release_date  protein_in_caid2  protein_in_caid3  protein_in_af2_training_set  cluster_in_af2_training_set  cluster_in_caid2  cluster_in_caid3  cluster_fixed_dataset_label  protein_elm_clusters  cluster_dataset_label  sequence                                   residue_labels
+     │ String              String      String        String    String?  String                    String                   String            String                              String?                          String                     String                                String            String            String                       String                       String            String            String?                      String?               String                 String                                     String
+─────┼──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00012             P13569      P13569_S813X  mutation  S813X    P13569                    P13569                   cluster_000833    true                                2004-11-09                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MQRSPLEKASVVSKLFFSWTRPILRKGYRQRLELSDIYQI…  0000000000000000000000000000000000000000…
+   2 │ DP00016             P38936      P38936_F150Y  mutation  F150Y    P38936                    P38936                   cluster_001157    true                                1998-01-28                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSEPAGDVRQNPCGSKACRRLFGPVDSEQLSRDCDALMAG…  2222222222222222222222222222222222222222…
+   3 │ DP00016             P38936      P38936_Y151F  mutation  Y151F    P38936                    P38936                   cluster_001157    true                                1998-01-28                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSEPAGDVRQNPCGSKACRRLFGPVDSEQLSRDCDALMAG…  2222222222222222222222222222222222222222…
+   4 │ DP00018             P46527      P46527_T187X  mutation  T187X    P46527                    O43806                   cluster_000301    true                                1997-07-29                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSNVRVSNGSPSLERMDARQAEHPKPSACRNLFGPVDHEE…  2222222222222222222222222222222222222222…
+   5 │ DP00018             P46527      P46527_Y74E   mutation  Y74E     P46527                    O43806                   cluster_000301    true                                1997-07-29                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSNVRVSNGSPSLERMDARQAEHPKPSACRNLFGPVDHEE…  2222222222222222222222222222222222222222…
+
+================================================================================
+DisProt -> BMRB mapping  (data/derived/disprot_bmrb_mapping/disprot_bmrb_mapping.csv.gz)
+================================================================================
+2765 rows × 40 columns
+Rows per `status`:
+  ok                                  2713  (98.1 %)
+  no_assigned_chemical_shifts           50  (1.8 %)
+  no_polypeptide                         2  (0.1 %)
+Rows per `state`:
+  free                                1636  (59.2 %)
+  bound                                832  (30.1 %)
+  homo_oligomer                        295  (10.7 %)
+  missing                                2  (0.1 %)
+Rows with at least one missing value: 2756 / 2765 (complete rows: 9)
+Missing values per column:
+  target_entity_id                2
+  target_entity_name              2
+  entity_identity                 2
+  entity_n_aligned                2
+  entity_indels                   2
+  cover_start                     2
+  cover_end                       2
+  state                           2
+  n_target_copies                 2
+  n_partners                      2
+  partner_names                   1802
+  partner_types                   1802
+  partner_polymer_types           2077
+  partner_lengths                 1802
+  partner_uniprot_ids             2340
+  partner_sequences               2077
+  shift_list_id                   52
+  sample_condition_list_id        52
+  pH                              84
+  temperature_K                   58
+  ionic_strength_mM               1009
+  solvent                         752
+  buffer                          754
+  experiments                     278
+  spectrometers                   71
+  field_strengths_MHz             75
+  n15_sweep_width_ppm             2698
+  n_shifts                        52
+  n_residues_with_shifts          52
+  n_H                             52
+  n_N                             52
+  n_CA                            52
+  n_CB                            52
+  n_C                             52
+
+Example rows (5 without missing value):
+5×40 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id  bmrb_id  status  entry_title                                target_entity_id  target_entity_name  entity_identity  entity_n_aligned  entity_indels  cover_start  cover_end  state    n_target_copies  n_partners  partner_names         partner_types          partner_polymer_types  partner_lengths  partner_uniprot_ids   partner_sequences                          shift_list_id  sample_condition_list_id  pH       temperature_K  ionic_strength_mM  solvent                     buffer                                     experiments                                spectrometers                     field_strengths_MHz    n15_sweep_width_ppm  n_shifts  n_residues_with_shifts  n_H      n_N      n_CA     n_CB     n_C
+     │ String              String      String    String   String  String                                     String?           String?             String?          String?           String?        String?      String?    String?  String?          String?     String?               String?                String?                String?          String?               String?                                    String?        String?                   String?  String?        String?            String?                     String?                                    String?                                    String?                           String?                String?              String?   String?                 String?  String?  String?  String?  String?
+─────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00633             Q09472      Q09472    31038    ok      NMR-derived ensemble of the TAZ2 domain …  2                 entity_2            0.956            90                0              1723         1812       bound    1                2           entity_1 | entity_ZN  polymer | non-polymer  polypeptide(L) |       34 | 0            |                    GSRASCMQMDDVIDDIISLESSYNEEILGLMDPA |       1              1                         6.0      308.0          20.0               95% H2O/5% D2O              2-(N-morpholino)ethanesulfonic acid (MES…  2D 1H-15N HSQC | 2D 1H-13C HSQC | 3D HBH…  Varian INOVA                      600.0                  20.0                 1070      92                      85       85       92       87       81
+   2 │ DP01102             P35637      P35637    34258    ok      Solution structure of FUS-ZnF bound to U…  1                 entity_1            0.974            38                0              417          454        bound    1                2           entity_2 | entity_ZN  polymer | non-polymer  polyribonucleotide |   5 | 0             |                    UGGUG |                                    1              1                         6.5      303.0          20.0               90% H2O/10% D2O | 100% D2O  beta-mercaptoethanol 1 mM | sodium phosp…  3D 1H-13C NOESY aliphatic | 3D 1H-15N NO…  Bruker Avance | Bruker AvanceIII  900.0 | 600.0 | 700.0  28.0                 430       41                      36       36       41       36       0
+   3 │ DP01102             P35637      P35637    34258    ok      Solution structure of FUS-ZnF bound to U…  1                 entity_1            0.974            38                0              417          454        bound    1                2           entity_2 | entity_ZN  polymer | non-polymer  polyribonucleotide |   5 | 0             |                    UGGUG |                                    2              1                         6.5      303.0          20.0               90% H2O/10% D2O | 100% D2O  beta-mercaptoethanol 1 mM | sodium phosp…  3D 1H-13C NOESY aliphatic | 3D 1H-15N NO…  Bruker Avance | Bruker AvanceIII  900.0 | 600.0 | 700.0  28.0                 0         0                       0        0        0        0        0
+   4 │ DP01389             P84233      P84233    17071    ok      Solution NMR structure of the Cbx3 in co…  2                 H3K9me3             0.933            15                0              2            16         bound    1                1           Cbx3                  polymer                polypeptide(L)         54               P23198;Q13185;Q5R6X7  GEFVVEKVLDRRVVNGKVEYFLKWKGFTDADNTWEPEENL…  1              1                         7.4      298.0          200.0              90% H2O/10% D2O             Benzamidine 1 mM | DTT 2 mM | PMSF 0.5 m…  3D CBCA(CO)NH | 3D HNCO | 3D HNCA | 3D H…  Bruker Avance | Varian INOVA      800.0 | 500.0          2594.707             29        6                       0        0        0        0        0
+   5 │ DP01389             P84233      P84233    17072    ok      Solution NMR structure of the chromobox …  2                 H3K9me3             0.933            15                0              2            16         bound    1                1           Cbx7                  polymer                polypeptide(L)         56               O95931;P60889;Q8VDS3  GEQVFAVESIRKKRVRKGKVEYLVKWKGWPPKYSTWEPEE…  1              1                         7.4      298.0          300.0              90% H2O/10% D2O             Benzamidine 1 mM | PMSF 0.5 mM | TCEP 1 …  3D HNCO | 3D HNCA | 3D CBCA(CO)NH | 3D H…  Bruker Avance | Varian INOVA      800.0 | 500.0          2594.707             34        7                       0        0        0        0        0
+
+================================================================================
+Chemical shift labels  (data/derived/chemical_shift_labels/chemical_shift_labels.csv.gz)
+================================================================================
+716 rows × 15 columns
+Rows per `state`:
+  canonical                            658  (91.9 %)
+  mutation                              58  (8.1 %)
+Rows with at least one missing value: 714 / 716 (complete rows: 2)
+Missing values per column:
+  details                         658
+  pairs                           658
+
+Example rows (2 without missing value, then rows with the fewest missing values):
+5×15 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id          state      details    n_free_lists  n_pairs  free_lists                             pairs                            disprot                                    cs_n_free                                  cs_n_pairs                                 Label_chemical_shift                       Label_chemical_shift_disorder              Label_chemical_shift_binding
+     │ String              String      String            String     String?    String        String   String                                 String?                          String                                     String                                     String                                     String                                     String                                     String
+─────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00348             P45481      P45481_P2060N     mutation   P2060N     2             2        15398:1;16363:1                        15398:1>17073:1;15398:1>5228:2   [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   2 │ DP03581             P55127      P55127_T515S      mutation   T515S      1             2        26530:1                                26530:1>28058:1;26530:1>34424:1  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   3 │ DP00006             P00004      P00004_C15X_C18X  mutation   C15X;C18X  6             0        1171:1;1736:1;436:1;437:1;438:1;439:1  missing                          [2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0…  [0.0,0.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   4 │ DP00015             P61926      P61926            canonical  missing    1             1        50238:1                                50238:1>50243:1                  [2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0…  [0.0,0.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0…  [0.0,0.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0…  [NaN,NaN,NaN,NaN,NaN,NaN,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   5 │ DP00040             P17096      P17096_S64C       mutation   S64C       1             0        27883:1                                missing                          [2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0,2.0…  [0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,1.0,1.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,0.0,NaN,NaN,1.0,1.0…  [NaN,NaN,NaN,NaN,NaN,0.0,NaN,NaN,1.0,1.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+
+================================================================================
+Chemical shift lists  (data/derived/chemical_shift_labels/chemical_shift_lists.csv.gz)
+================================================================================
+2765 rows × 12 columns
+Rows per `reason`:
+  used                                1632  (59.0 %)
+  homo_oligomer                        292  (10.6 %)
+  no_free_state                        232  (8.4 %)
+  no_comparable_free                   156  (5.6 %)
+  numbering_mismatch                   127  (4.6 %)
+  low_entity_identity                  115  (4.2 %)
+  no_backbone_shift                     84  (3.0 %)
+  few_common_residues                   59  (2.1 %)
+  status:no_assigned_chemical_shifts      50  (1.8 %)
+  no_evaluable_residue                  16  (0.6 %)
+  status:no_polypeptide                  2  (0.1 %)
+Rows per `state`:
+  free                                1636  (59.2 %)
+  bound                                832  (30.1 %)
+  homo_oligomer                        295  (10.7 %)
+  missing                                2  (0.1 %)
+Rows per `used`:
+  true                                1632  (59.0 %)
+  false                               1133  (41.0 %)
+Rows with at least one missing value: 2765 / 2765 (complete rows: 0)
+Missing values per column:
+  entry_id                        670
+  shift_list_id                   52
+  n_residues                      670
+  disorder_method                 1259
+  n_disordered                    1275
+  n_binding                       2623
+
+Example rows (0 without missing value, then rows with the fewest missing values):
+5×12 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id  bmrb_id  shift_list_id  state   used    reason  n_residues  disorder_method   n_disordered  n_binding
+     │ String              String      String?   String   String?        String  String  String  String?     String?           String?       String?
+─────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00004             P49913      P49913    15876    1              free    true    used    27          secondary_shifts  0             missing
+   2 │ DP00004             P49913      P49913    18114    1              free    true    used    13          secondary_shifts  0             missing
+   3 │ DP00004             P49913      P49913    25926    1              free    true    used    2           hn_window         0             missing
+   4 │ DP00004             P49913      P49913    36087    1              free    true    used    7           hn_window         7             missing
+   5 │ DP00004             P49913      P49913    36098    1              free    true    used    7           hn_window         0             missing
+
+================================================================================
+Chemical shift free/bound comparisons  (data/derived/chemical_shift_labels/chemical_shift_comparisons.csv.gz)
+================================================================================
+2047 rows × 23 columns
+Rows with at least one missing value: 1972 / 2047 (complete rows: 75)
+Missing values per column:
+  free_buffer                     760
+  bound_buffer                    727
+  n_common                        1905
+  n_binding                       1905
+  csp_threshold_disorder          1905
+  csp_threshold_order             1905
+
+Example rows (5 without missing value):
+5×23 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id  bound_bmrb_id  bound_shift_list_id  free_bmrb_id  free_shift_list_id  pH      temperature  ionic    buffer  solvent  window   field      spectrometer  free_buffer         bound_buffer       accepted  selected  n_common  n_binding  csp_threshold_disorder  csp_threshold_order
+     │ String              String      String    String         String               String        String              String  String       String   String  String   String   String     String        String?             String?            String    String    String?   String?    String?                 String?
+─────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00015             P61926      P61926    50243          1                    50238         1                   same    same         same     same    same     unknown  different  different     phosphate 20.0 mM   phosphate 20.0 mM  true      true      65        11         0.05422312526296952     0.1404502873738446
+   2 │ DP00070             P37840      P37840    35086          1                    18857         27                  same    same         unknown  same    same     unknown  different  different     phosphate 110.0 mM  phosphate 20.0 mM  true      true      124       0          0.05                    0.05
+   3 │ DP00070             P37840      P37840    35087          1                    18857         27                  same    same         unknown  same    same     unknown  different  different     phosphate 110.0 mM  phosphate 20.0 mM  true      true      124       0          0.05                    0.05
+   4 │ DP00070             P37840      P37840    35088          1                    18857         27                  same    same         unknown  same    same     unknown  different  different     phosphate 110.0 mM  phosphate 20.0 mM  true      true      124       0          0.05                    0.05
+   5 │ DP00101             P12493      P12493    15114          1                    7309          1                   same    same         unknown  same    unknown  unknown  same       same          phosphate 50.0 mM   phosphate 50.0 mM  true      true      116       0          0.05                    0.051965501139060566
+
+================================================================================
+Dataset entries (PDB + NMR mutations, script 22)  (data/derived/chemical_shift_labels/dataset_entries.csv.gz)
+================================================================================
+3528 rows × 23 columns
+Rows per `state`:
+  canonical                           3199  (90.7 %)
+  mutation                             329  (9.3 %)
+Rows with at least one missing value: 3323 / 3528 (complete rows: 205)
+Missing values per column:
+  details                         3199
+  protein_oldest_pdb_release_date 422
+  cluster_fixed_dataset_label     445
+  protein_elm_clusters            2879
+
+Example rows (5 without missing value):
+5×23 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id      state     details  global_representative_id  local_representative_id  final_cluster_id  protein_has_idr_binding_annotation  protein_oldest_pdb_release_date  protein_has_pdb_structure  protein_has_missing_pdb_release_date  protein_in_caid2  protein_in_caid3  protein_in_af2_training_set  cluster_in_af2_training_set  cluster_in_caid2  cluster_in_caid3  cluster_fixed_dataset_label  protein_elm_clusters  cluster_dataset_label  sequence                                   residue_labels
+     │ String              String      String        String    String?  String                    String                   String            String                              String?                          String                     String                                String            String            String                       String                       String            String            String?                      String?               String                 String                                     String
+─────┼──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00012             P13569      P13569_S813X  mutation  S813X    P13569                    P13569                   cluster_000833    true                                2004-11-09                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MQRSPLEKASVVSKLFFSWTRPILRKGYRQRLELSDIYQI…  0000000000000000000000000000000000000000…
+   2 │ DP00016             P38936      P38936_F150Y  mutation  F150Y    P38936                    P38936                   cluster_001157    true                                1998-01-28                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSEPAGDVRQNPCGSKACRRLFGPVDSEQLSRDCDALMAG…  2222222222222222222222222222222222222222…
+   3 │ DP00016             P38936      P38936_Y151F  mutation  Y151F    P38936                    P38936                   cluster_001157    true                                1998-01-28                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSEPAGDVRQNPCGSKACRRLFGPVDSEQLSRDCDALMAG…  2222222222222222222222222222222222222222…
+   4 │ DP00018             P46527      P46527_T187X  mutation  T187X    P46527                    O43806                   cluster_000301    true                                1997-07-29                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSNVRVSNGSPSLERMDARQAEHPKPSACRNLFGPVDHEE…  2222222222222222222222222222222222222222…
+   5 │ DP00018             P46527      P46527_Y74E   mutation  Y74E     P46527                    O43806                   cluster_000301    true                                1997-07-29                       true                       false                                 false             false             true                         true                         false             false             training                     1                     training               MSNVRVSNGSPSLERMDARQAEHPKPSACRNLFGPVDHEE…  2222222222222222222222222222222222222222…
+
+================================================================================
+SLiM labels (ELM)  (data/scratch/elm/slim_labels/slim_labels.csv.gz)
+================================================================================
+3528 rows × 9 columns
+Rows per `state`:
+  canonical                           3199  (90.7 %)
+  mutation                             329  (9.3 %)
+Rows with at least one missing value: 3364 / 3528 (complete rows: 164)
+Missing values per column:
+  details                         3199
+  instances                       3187
+  slim_positions                  3187
+
+Example rows (5 without missing value):
+5×9 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id      state     details  n_instances  instances                                  slim_positions           Label_SLiM
+     │ String              String      String        String    String?  String       String?                                    String?                  String
+─────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00012             P13569      P13569_S813X  mutation  S813X    3            LIG_14-3-3_CanoR_1:751-755;LIG_14-3-3_Ca…  751-755;766-770;792-797  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   2 │ DP00016             P38936      P38936_F150Y  mutation  F150Y    3            DOC_CYCLIN_RxL_1:16-26;LIG_PCNA_PIPBox_1…  16-26;144-157            [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…
+   3 │ DP00016             P38936      P38936_Y151F  mutation  Y151F    3            DOC_CYCLIN_RxL_1:16-26;LIG_PCNA_PIPBox_1…  16-26;144-157            [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…
+   4 │ DP00018             P46527      P46527_T187X  mutation  T187X    4            DOC_CYCLIN_RxL_1:27-37;DEG_SCF_SKP2-CKS1…  27-37;183-190;196-198    [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…
+   5 │ DP00018             P46527      P46527_Y74E   mutation  Y74E     4            DOC_CYCLIN_RxL_1:27-37;DEG_SCF_SKP2-CKS1…  27-37;183-190;196-198    [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…
+
+================================================================================
+Final labels  (data/derived/final_labels/final_labels.csv.gz)
+================================================================================
+3528 rows × 8 columns
+Rows per `state`:
+  canonical                           3199  (90.7 %)
+  mutation                             329  (9.3 %)
+Rows with at least one missing value: 3199 / 3528 (complete rows: 329)
+Missing values per column:
+  details                         3199
+
+Example rows (5 without missing value):
+5×8 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id               state     details         Label_aggregate_all                        Label_aggregate_all_disorder               Label_aggregate_all_binding
+     │ String              String      String                 String    String?         String                                     String                                     String
+─────┼──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00006             P00004      P00004_C15X_C18X       mutation  C15X;C18X       [1.5,1.5,1.5,1.5,1.5,1.5,1.0,1.0,1.0,1.0…  [1.0,1.0,1.0,1.0,1.0,1.0,0.5,0.5,0.5,0.5…  [0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5…
+   2 │ DP00006             P00004      P00004_E22Q            mutation  E22Q            [1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5…
+   3 │ DP00006             P00004      P00004_K14R_H27N_H34N  mutation  K14R;H27N;H34N  [1.5,1.333,1.333,1.333,1.333,1.667,1.333…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [0.5,0.333,0.333,0.333,0.333,0.667,0.333…
+   4 │ DP00012             P13569      P13569_S813X           mutation  S813X           [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0…  [NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN…
+   5 │ DP00015             P61926      P61926_N21A_A22C       mutation  N21A;A22C       [1.5,1.5,1.5,1.5,1.5,1.333,1.667,1.667,1…  [1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0…  [0.5,0.5,0.5,0.5,0.5,0.333,0.667,0.667,0…
+
+================================================================================
+Final label sources  (data/derived/final_labels/final_labels_sources.csv.gz)
+================================================================================
+3528 rows × 14 columns
+Rows per `state`:
+  canonical                           3199  (90.7 %)
+  mutation                             329  (9.3 %)
+Rows per `sources`:
+  disprot                             2068  (58.6 %)
+  disprot;chemical_shift               496  (14.1 %)
+  disprot;pdb                          343  (9.7 %)
+  disprot;pdb;slim                     203  (5.8 %)
+  disprot;uniprot                      104  (2.9 %)
+  disprot;pdb;chemical_shift            93  (2.6 %)
+  disprot;slim                          51  (1.4 %)
+  disprot;uniprot;chemical_shift        45  (1.3 %)
+  disprot;chemical_shift;slim           37  (1.0 %)
+  disprot;pdb;chemical_shift;slim       36  (1.0 %)
+  disprot;uniprot;pdb                   32  (0.9 %)
+  disprot;uniprot;pdb;slim              10  (0.3 %)
+  disprot;uniprot;pdb;chemical_shift       6  (0.2 %)
+  disprot;uniprot;chemical_shift;slim       2  (0.1 %)
+  disprot;uniprot;pdb;chemical_shift;slim       1  (0.0 %)
+  disprot;uniprot;slim                   1  (0.0 %)
+Rows with at least one missing value: 3199 / 3528 (complete rows: 329)
+Missing values per column:
+  details                         3199
+
+Example rows (5 without missing value  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+):
+5×14 DataFrame
+ Row │ protein_disprot_id  protein_id  entry_id               state     details         sources                         n_disordered  n_partial_disorder  n_nmr_only_disorder  n_1_source  n_2_sources  n_3_sources  n_4_sources  n_5_sources
+     │ String              String      String                 String    String?         String                          String        String              String               String      String       String       String       String
+─────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   1 │ DP00006             P00004      P00004_C15X_C18X       mutation  C15X;C18X       disprot;uniprot;chemical_shift  105           80                  0                    0           103          2            0            0
+   2 │ DP00006             P00004      P00004_E22Q            mutation  E22Q            disprot;uniprot;pdb             105           0                   0                    0           93           9            3            0
+   3 │ DP00006             P00004      P00004_K14R_H27N_H34N  mutation  K14R;H27N;H34N  disprot;uniprot;pdb             105           0                   0                    0           2            99           4            0
+   4 │ DP00012             P13569      P13569_S813X           mutation  S813X           disprot;pdb;slim                185           0                   0                    0           176          9            0            0
+   5 │ DP00015             P61926      P61926_N21A_A22C       mutation  N21A;A22C       disprot;pdb                     76            0                   0                    0           56           20           0            0
+
+================================================================================
+NMR free / bound summary
+================================================================================
+Shift lists at the start (BMRB mapping, status = ok): 2713
+  free                                              1621  (59.7 %)
+  bound                                              800  (29.5 %)
+  homo_oligomer                                      292  (10.8 %)
+
+FREE shift lists: 1636 at the start, 1490 used for disorder
+  set aside:
+  low_entity_identity                                 59  (3.6 %)
+  no_backbone_shift                                   55  (3.4 %)
+  no_evaluable_residue                                16  (1.0 %)
+  status:no_assigned_chemical_shifts                  15  (0.9 %)
+  numbering_mismatch                                   1  (0.1 %)
+
+BOUND shift lists: 832 at the start, 142 compared with a free state (pair used)
+  set aside:
+  no_free_state                                      232  (27.9 %)
+  no_comparable_free                                 156  (18.8 %)
+  numbering_mismatch                                 126  (15.1 %)
+  few_common_residues                                 59  (7.1 %)
+  low_entity_identity                                 56  (6.7 %)
+  status:no_assigned_chemical_shifts                  32  (3.8 %)
+  no_backbone_shift                                   29  (3.5 %)
+
+Other shift lists (never used):
+  status:no_assigned_chemical_shifts                   3  (1.0 %)
+  homo_oligomer                                      292  (98.3 %)
+  status:no_polypeptide                                2  (0.7 %)
+
+Bound x free comparisons: 2047 (accepted: 484, rejected: 1563)
+Rejected comparisons per criterion (one comparison can differ on several):
+  different pH                                       966  (61.8 %)
+  different temperature                              602  (38.5 %)
+  different ionic                                    455  (29.1 %)
+  different buffer                                   399  (25.5 %)
+  different solvent                                  285  (18.2 %)
+  different window                                     0  (0.0 %)
+Criteria not deposited (unknown) in all comparisons:
+  unknown pH                                          56  (2.7 %)
+  unknown temperature                                 29  (1.4 %)
+  unknown ionic                                     1333  (65.1 %)
+  unknown buffer                                    1060  (51.8 %)
+  unknown solvent                                    707  (34.5 %)
+  unknown window                                    2047  (100.0 %)
+Information only (never used to accept or reject), all comparisons:
+  different field                                    910  (44.5 %)
+  different spectrometer                            1270  (62.0 %)
+  unknown field                                       10  (0.5 %)
+  unknown spectrometer                                 1  (0.0 %)
+
+================================================================================
+Canonical / mutation entries
+================================================================================
+Dataset entries: data/derived/chemical_shift_labels/dataset_entries.csv.gz
+Entries: 3528 (canonical: 3199, mutation: 329)
+
+Proteins with at least one mutation entry: 139 / 3199 (4.3 %)
+Mutation entries per protein (proteins with mutations): mean 2.37, median 1.0, max 103
+Mean over all proteins: 0.103
+  1 mutation entries                                  98  (70.5 %)
+  2 mutation entries                                  18  (12.9 %)
+  3 mutation entries                                  12  (8.6 %)
+  4 mutation entries                                   4  (2.9 %)
+  5+ mutation entries                                  7  (5.0 %)
+Proteins with the most mutation entries:
+  DP02772 / P0DTC2         103  A348P;V362Y;A363Y;N394Q;Y396F;I468T;H519D;A522P | A372T | A372T;F486L;Q498H;N501Y;H519N...
+  DP00070 / P37840          12  A30P | A53T | A53T;S87N | E46K | G36del;V37del;L38del;Y39del;V40del;G41del;S42del | G51...
+  DP02849 / O43521           8  F159E | I148A | I148Y | I155X | L152A;F159A | L152F | L152Y | W147R;Y162T
+  DP00309 / P00533           5  K823E | L858R | T790M;L858R | V948R | Y1069X
+  DP00728 / P00760           5  I126V | K66E;N146H;Y154H;D194K | N120X | S195A;S200A | S200A
+  DP00030 / P04150           5  L420I;S425G;Y478F | L420I;Y478F | P418S;L420V;S425G;Y478L;E489G | R460D;D462R | S425G
+  DP00086 / P04637           5  G356T | K370X | K382X | S46X;T55X | T387X
+  DP00250 / P01555           4  E128D;E130D;C205S | E47D;E130D;Y143V | H149X | I103L;I106L
+  DP01284 / P24928           4  R1810X | S1801X | S1857X;P1858X;K1859X;Y1860X;S1861X;P1862X;T1863X;S1864X | T1800X
+  DP00068 / P60881           4  C85A | E58D;I60V;D65N;Q66H;K69Q | E58D;I60V;D65N;Q66H;K69Q;T79K | E58D;R59P;I60V;D65N;Q...
+
+Variants per mutation entry: mean 3.98, median 1.0, max 28
+  1 variant(s)                                       186  (56.5 %)
+  2 variant(s)                                        50  (15.2 %)
+  3 variant(s)                                        23  (7.0 %)
+  4+ variant(s)                                       70  (21.3 %)
+Variants by kind (1311 in total):
+  substitutions                                     1303  (99.4 %)
+    of which to X (modified / unknown residue)        81  (6.2 %)
+  deletions                                            8  (0.6 %)
+  insertions                                           0  (0.0 %)
+Mutation entries with an indel: 2
+Variants on a DisProt binding residue (label 2): 1285 / 1311 (others on the ± flank)
+
+Origin of the mutation entries:
+  PDB only (script 20)                               271  (82.4 %)
+  NMR only (script 22)                                54  (16.4 %)
+  PDB and NMR (same variants)                          4  (1.2 %)
+
+PDB log: reason per entry type
+  canonical: duplicate                              4740  (22.8 %)
+  canonical: used                                   2919  (14.0 %)
+  mutation: used                                     897  (4.3 %)
+  mutation: duplicate                                155  (0.7 %)
+  no entry (filtered): status:no_heteromeric_partner   10118  (48.7 %)
+  no entry (filtered): status:no_sifts               952  (4.6 %)
+  no entry (filtered): low_identity                  505  (2.4 %)
+  no entry (filtered): low_quality                   478  (2.3 %)
+  no entry (filtered): status:no_mapped_residue       22  (0.1 %)
+  no entry (filtered): ambiguous_mutation              2  (0.0 %)
+  no entry (filtered): status:no_target_chain          1  (0.0 %)
+PDB entries used per canonical entry: mean 5.05, max 766
+PDB entries used per mutation entry: mean 3.26, max 146
+
+NMR shift lists used, per entry type:
+  canonical free                                    1399  (85.7 %)
+  canonical bound                                    138  (8.5 %)
+  mutation free                                       91  (5.6 %)
+  mutation bound                                       4  (0.2 %)
+Chemical shift labels, canonical entries: 658 (with a free/bound pair: 56)
+Chemical shift labels, mutation entries: 58 (with a free/bound pair: 2)
+
+Final labels: 329 mutation entries; source combinations:
+  disprot;pdb;slim                                   148  (45.0 %)
+  disprot;pdb                                         97  (29.5 %)
+  disprot;chemical_shift                              30  (9.1 %)
+  disprot;uniprot;chemical_shift                      18  (5.5 %)
+  disprot;uniprot;pdb                                 14  (4.3 %)
+  disprot;uniprot;pdb;slim                             8  (2.4 %)
+  disprot;chemical_shift;slim                          6  (1.8 %)
+  disprot                                              3  (0.9 %)
+  disprot;pdb;chemical_shift                           3  (0.9 %)
+  disprot;pdb;chemical_shift;slim                      1  (0.3 %)
+  disprot;slim                                         1  (0.3 %)
+
+Examples (positions ± 3 around the variants; `*` = residue changed; values canonical / mutation entry, `.` = not covered, `none` = no row):
+
+DP00137 / P01050_Y63X   variants: Y63X
+  entry sequence length 65 (UniProt 65)
+  pos   UniProt entry  DisProt final can/mut     binding can/mut   PDB bind can/mut  NMR bind can/mut  SLiM can/mut      
+  60    P       P      2       1.67 / 1.67       0.67 / 0.67       1.0 / 1.0         . / .             0.0 / 0.0         
+  61    E       E      2       1.39 / 1.39       0.39 / 0.39       0.17 / 0.17       . / .             0.0 / 0.0         
+  62    E       E      2       1.67 / 1.67       0.67 / 0.67       1.0 / 1.0         . / .             0.0 / 0.0         
+  63    Y       X *    2       1.67 / 1.67       0.67 / 0.67       1.0 / 1.0         . / .             0.0 / 0.0         
+  64    L       L      2       1.67 / 1.67       0.67 / 0.67       1.0 / 1.0         . / .             0.0 / 0.0         
+  65    Q       Q      2       1.56 / 1.67       0.56 / 0.67       0.67 / 1.0        . / .             0.0 / 0.0         
+
+DP04250 / P0DJL7_V147A   variants: V147A
+  entry sequence length 226 (UniProt 226)
+  pos   UniProt entry  DisProt final can/mut     binding can/mut   PDB bind can/mut  NMR bind can/mut  SLiM can/mut      
+  144   D       D      2       1.5 / 1.5         0.5 / 0.5         . / .             none / .          0.0 / 0.0         
+  145   A       A      1       1.0 / 1.0         0.0 / 0.0         . / .             none / .          0.0 / 0.0         
+  146   A       A      1       1.0 / 1.0         0.0 / 0.0         . / .             none / .          0.0 / 0.0         
+  147   V       A *    0       0.0 / 0.5         . / 0.0           . / .             none / .          . / .             
+  148   P       P      0       0.0 / 0.5         . / 0.0           . / .             none / .          . / .             
+  149   G       G      0       0.0 / 0.0         . / .             . / .             none / .          . / .             
+  150   T       T      0       0.0 / 0.0         . / .             . / .             none / .          . / .             
+  151   R       R      0       0.0 / 0.0         . / .             . / .             none / .          . / .             
+
+DP02772 / P0DTC2_N501Y   variants: N501Y
+  entry sequence length 1273 (UniProt 1273)
+  pos   UniProt entry  DisProt final can/mut     binding can/mut   PDB bind can/mut  NMR bind can/mut  SLiM can/mut      
+  498   Q       Q      2       1.5 / 1.63        0.5 / 0.63        0.5 / 0.89        . / .             0.0 / 0.0         
+  499   P       P      2       0.91 / 0.98       0.41 / 0.48       0.24 / 0.44       . / .             0.0 / 0.0         
+  500   T       T      2       1.48 / 1.08       0.48 / 0.58       0.44 / 0.74       . / .             0.0 / 0.0         
+  501   N       Y *    2       0.99 / 1.64       0.49 / 0.64       0.47 / 0.93       . / .             0.0 / 0.0         
+  502   G       G      2       1.48 / 1.59       0.48 / 0.59       0.42 / 0.78       . / .             0.0 / 0.0         
+  503   V       V      2       1.48 / 1.57       0.48 / 0.57       0.43 / 0.7        . / .             0.0 / 0.0         
+  504   G       G      2       1.43 / 1.44       0.43 / 0.44       0.29 / 0.33       . / .             0.0 / 0.0         
+  505   Y       Y      2       1.51 / 1.62       0.51 / 0.62       0.54 / 0.85       . / .             0.0 / 0.0         
+
+DP00348 / P45481_P2060N   variants: P2060N
+  entry sequence length 2441 (UniProt 2441)
+  pos   UniProt entry  DisProt final can/mut     binding can/mut   PDB bind can/mut  NMR bind can/mut  SLiM can/mut      
+  2057  V       V      0       0.0 / 0.0         . / .             . / .             . / .             . / .             
+  2058  Q       Q      0       0.0 / 0.0         . / .             . / .             . / .             . / .             
+  2059  P       P      2       1.5 / 1.44        0.5 / 0.44        . / 0.33          . / .             0.0 / 0.0         
+  2060  P       N *    2       1.5 / 1.44        0.5 / 0.44        . / 0.33          . / .             0.0 / 0.0         
+  2061  R       R      2       1.5 / 1.44        0.5 / 0.44        . / 0.33          . / .             0.0 / 0.0         
+  2062  S       S      2       1.5 / 1.56        0.5 / 0.56        . / 0.67          . / .             0.0 / 0.0         
+  2063  I       I      2       1.5 / 1.56        0.5 / 0.56        . / 0.67          . / .             0.0 / 0.0         
+  2064  S       S      2       1.5 / 0.94        0.5 / 0.44        . / 0.33          . / .             0.0 / 0.0         
+
+DP03702 / A0A1D5PXA5_F135W   variants: F135W
+  entry sequence length 852 (UniProt 852)
+  pos   UniProt entry  DisProt final can/mut     binding can/mut   PDB bind can/mut  NMR bind can/mut  SLiM can/mut      
+  132   L       L      2       1.5 / 1.67        0.5 / 0.67        none / 1.0        none / none       0.0 / 0.0         
+  133   K       K      2       1.5 / 1.67        0.5 / 0.67        none / 1.0        none / none       0.0 / 0.0         
+  134   V       V      2       1.5 / 1.33        0.5 / 0.33        none / 0.0        none / none       0.0 / 0.0         
+  135   F       W *    0       0.0 / 0.0         . / .             none / .          none / none       . / .             
+  136   N       N      0       0.0 / 0.0         . / .             none / .          none / none       . / .             
+  137   R       R      0       0.0 / 0.0         . / .             none / .          none / none       . / .             
+  138   P       P      0       0.0 / 0.0         . / .             none / .          none / none       . / .             
+  139   I       I      0       0.0 / 0.0         . / .             none / .          none / none       . / .             

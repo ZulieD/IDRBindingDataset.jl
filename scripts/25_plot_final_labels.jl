@@ -10,6 +10,9 @@ using DataFrames
 using Plots
 using IDRBindingDataset:
                          _decode_residue_labels,
+                         _entry_columns,
+                         _entry_id,
+                         _mutated_positions,
                          _parse_label_vector,
                          _parse_residue_ranges,
                          _relpath_from_repo,
@@ -18,8 +21,11 @@ using IDRBindingDataset:
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
 const DERIVED = joinpath(REPO_ROOT, "data", "derived")
+# Dataset entries of 22_chemical_shift_labels.jl: every dataset protein
+# (canonical) plus the mutation entries seen in PDB structures (script 20) or
+# BMRB entities (script 22), each with its sequence.
 const DEFAULT_DATASET_PATH = normpath(joinpath(
-    REPO_ROOT, "data", "dataset", "cluster_dataset_labels.csv.gz"))
+    REPO_ROOT, "data", "derived", "chemical_shift_labels", "dataset_entries.csv.gz"))
 const DEFAULT_UNIPROT_PATH = joinpath(DERIVED, "uniprot_binding_sites",
     "uniprot_binding_sites.csv.gz")
 const DEFAULT_AGGREGATED_PATH = joinpath(DERIVED, "aggregated_labels",
@@ -50,7 +56,7 @@ Parse command-line options for the final-label plot script.
 function parse_command_line(args)
     settings = ArgParseSettings(
         description = """
-One PNG per protein with the label tracks of every source on a common [0, 2]
+One PNG per dataset entry with the label tracks of every source on a common [0, 2]
 scale (0 grey ordered, 1 gold disordered, 2 red binding, white not covered):
 DisProt, UniProt, PDB (Label_PDB), chemical shift (Label_chemical_shift),
 SLiM (2 on motif residues) and the final Label_aggregate_all.
@@ -58,7 +64,8 @@ SLiM (2 on motif residues) and the final Label_aggregate_all.
 Proteins are chosen per source combination (`sources` column of
 final_labels_sources.csv.gz), those with the most disordered residues covered
 by at least two binding sources first. PNGs are written to
-<output_dir>/<combination>/<protein_disprot_id>_<protein_id>.png, with
+<output_dir>/<combination>/<protein_disprot_id>_<entry_id>.png (entry_id = protein_id, or
+<protein_id>_<mutations> for a mutation entry of 20_aggregated_labels.jl), with
 selected_proteins.csv.gz listing them.
 
 Run from repository root:
@@ -73,7 +80,7 @@ The script activates and instantiates `scripts/Project.toml` internally.
 
     @add_arg_table! settings begin
         "--dataset_path"
-        help = "Input final dataset CSV (gzip)."
+        help = "Dataset entries CSV (gzip) from 22_chemical_shift_labels.jl (or 20_aggregated_labels.jl; the final dataset CSV also works: canonical entries only)."
         arg_type = String
         default = DEFAULT_DATASET_PATH
         "--uniprot_binding_sites_path"
@@ -135,15 +142,21 @@ read_strings(path::AbstractString) = DataFrame(CSV.File(path; types = String))
 "`protein_id => row` for a derived table."
 rows_by_protein(table) = Dict(String(row.protein_id) => row for row in eachrow(table))
 
+"`entry_id => row` for a derived table with entries (`protein_id` without)."
+rows_by_entry(table) = Dict(_entry_id(row) => row for row in eachrow(table))
+
 "Folder name of a source combination (`disprot;pdb` -> `disprot+pdb`)."
 combination_folder(combination::AbstractString) = replace(combination, ";" => "+")
 
 """
-    protein_tracks(protein_id, residue_labels, rows)
+    protein_tracks(protein_id, entry_id, details, residue_labels, rows)
 
-Label tracks of one protein on the common `[0, 2]` scale (`NaN` = not covered).
+Label tracks of one entry on the common `[0, 2]` scale (`NaN` = not covered;
+UniProt gives no vote on the mutated residues of a mutation entry).
 """
-function protein_tracks(protein_id::AbstractString, residue_labels, rows)
+function protein_tracks(protein_id::AbstractString, entry_id::AbstractString, details,
+        residue_labels, rows)
+    mutated = Set(_mutated_positions(details))
     n = length(residue_labels)
     disorder = [label >= 1 for label in residue_labels]
     tracks = Pair{String, Vector{Float64}}["DisProt" => Float64.(residue_labels)]
@@ -159,15 +172,18 @@ function protein_tracks(protein_id::AbstractString, residue_labels, rows)
         for p in sites
             1 <= p <= n && disorder[p] && (uniprot[p] = 2.0)
         end
+        for p in mutated
+            1 <= p <= n && (uniprot[p] = NaN)
+        end
         push!(tracks, "UniProt" => uniprot)
     end
 
-    pdb_row = get(rows.aggregated, protein_id, nothing)
+    pdb_row = get(rows.aggregated, entry_id, nothing)
     push!(tracks,
         pdb_row === nothing ? "PDB (none used)" => fill(NaN, n) :
         "PDB ($(pdb_row.n_pdb) entries)" => _parse_label_vector(pdb_row.Label_PDB))
 
-    nmr_row = get(rows.chemical_shift, protein_id, nothing)
+    nmr_row = get(rows.chemical_shift, entry_id, nothing)
     push!(tracks,
         nmr_row === nothing ? "Chemical shift (none)" => fill(NaN, n) :
         "Chemical shift ($(nmr_row.n_free_lists) free, $(nmr_row.n_pairs) pairs)" =>
@@ -175,12 +191,12 @@ function protein_tracks(protein_id::AbstractString, residue_labels, rows)
 
     # SLiM: 2 inside a true-positive ELM instance, 1 on the other DisProt
     # disordered residues.
-    slim_row = get(rows.slim, protein_id, nothing)
+    slim_row = get(rows.slim, entry_id, nothing)
     slim = slim_row === nothing ? fill(NaN, n) :
            [isnan(v) ? NaN : 1.0 + v for v in _parse_label_vector(slim_row.Label_SLiM)]
     push!(tracks, "SLiM (ELM)" => slim)
 
-    final_row = rows.final[protein_id]
+    final_row = rows.final[entry_id]
     push!(tracks, "Final (Label_aggregate_all)" =>
         _parse_label_vector(final_row.Label_aggregate_all))
     tracks
@@ -214,11 +230,11 @@ function main()
     dataset = read_final_dataset_csv(options.dataset_path)
     sources = read_strings(options.final_sources_path)
     rows = (uniprot = rows_by_protein(read_strings(options.uniprot_binding_sites_path)),
-        aggregated = rows_by_protein(read_strings(options.aggregated_labels_path)),
-        chemical_shift = rows_by_protein(read_strings(options.chemical_shift_labels_path)),
-        slim = rows_by_protein(read_strings(options.slim_labels_path)),
-        final = rows_by_protein(read_strings(options.final_labels_path)))
-    residue_labels = Dict(String(row.protein_id) => _decode_residue_labels(
+        aggregated = rows_by_entry(read_strings(options.aggregated_labels_path)),
+        chemical_shift = rows_by_entry(read_strings(options.chemical_shift_labels_path)),
+        slim = rows_by_entry(read_strings(options.slim_labels_path)),
+        final = rows_by_entry(read_strings(options.final_labels_path)))
+    residue_labels = Dict(_entry_id(row) => _decode_residue_labels(
                               string(row.residue_labels))
     for row in eachrow(dataset))
 
@@ -229,7 +245,8 @@ function main()
     sources.n_disordered_int = parse.(Int, sources.n_disordered)
 
     selected = DataFrame(group = String[], rank = Int[], protein_disprot_id = String[],
-        protein_id = String[], n_disordered = Int[], n_multi_source = Int[],
+        protein_id = String[], entry_id = String[], state = String[],
+        details = Union{Missing, String}[], n_disordered = Int[], n_multi_source = Int[],
         png = String[])
     for (combination, n_wanted) in options.groups
         candidates = sort(sources[sources.sources .== combination, :],
@@ -243,12 +260,16 @@ function main()
         n_found > 0 && mkpath(folder)
         for (rank, row) in enumerate(eachrow(first(candidates, n_wanted)))
             protein_id = String(row.protein_id)
-            name = "$(row.protein_disprot_id)_$(protein_id)"
+            entry = _entry_columns(row)
+            name = "$(row.protein_disprot_id)_$(entry.entry_id)"
             png = joinpath(folder, "$(name).png")
-            tracks = protein_tracks(protein_id, residue_labels[protein_id], rows)
-            plot_protein("$(row.protein_disprot_id) / $(protein_id)", tracks, png)
+            tracks = protein_tracks(protein_id, entry.entry_id, entry.details,
+                residue_labels[entry.entry_id], rows)
+            title = ismissing(entry.details) ? "$(row.protein_disprot_id) / $(protein_id)" :
+                    "$(row.protein_disprot_id) / $(protein_id) mutation $(entry.details)"
+            plot_protein(title, tracks, png)
             push!(selected,
-                (combination, rank, row.protein_disprot_id, protein_id,
+                (combination, rank, row.protein_disprot_id, protein_id, entry...,
                     row.n_disordered_int, row.n_multi, _relpath_from_repo(png)))
         end
         println("$(combination): $(min(n_found, n_wanted)) PNG in $(folder)")

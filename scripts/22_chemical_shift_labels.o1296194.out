@@ -1,0 +1,22 @@
+julia version 1.12.7
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+Proteins with BMRB entries: 877
+  50/877 proteins done
+  100/877 proteins done
+  150/877 proteins done
+  200/877 proteins done
+  250/877 proteins done
+  300/877 proteins done
+  350/877 proteins done
+  400/877 proteins done
+  450/877 proteins done
+  500/877 proteins done
+  550/877 proteins done
+  600/877 proteins done
+  650/877 proteins done
+  700/877 proteins done
+  750/877 proteins done
+  800/877 proteins done
+  850/877 proteins done
+Chemical shift labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/chemical_shift_labels (entries=716, shift lists used=1632/2765, mutation entries=58, failed=0).
+Dataset entries written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/chemical_shift_labels/dataset_entries.csv.gz (3528 entries, 54 mutation entries added by NMR).

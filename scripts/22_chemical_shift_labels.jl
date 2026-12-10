@@ -15,12 +15,15 @@ using IDRBindingDataset:
                          _write_artifact_readme,
                          _write_csv_gz,
                          build_chemical_shift_labels,
+                         build_dataset_entries,
                          read_final_dataset_csv,
                          remove_files
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
+# Dataset entries of 20_aggregated_labels.jl: every dataset protein (canonical)
+# plus the mutation entries seen in PDB structures, each with its sequence.
 const DEFAULT_DATASET_PATH = normpath(joinpath(
-    REPO_ROOT, "data", "dataset", "cluster_dataset_labels.csv.gz"))
+    REPO_ROOT, "data", "derived", "aggregated_labels", "dataset_entries.csv.gz"))
 const DEFAULT_MAPPING_PATH = normpath(joinpath(
     REPO_ROOT, "data", "derived", "disprot_bmrb_mapping", "disprot_bmrb_mapping.csv.gz"))
 const DEFAULT_CACHE_DIR = normpath(joinpath(REPO_ROOT, "data", "scratch", "bmrb_cache"))
@@ -31,6 +34,8 @@ const OUTPUT_FILENAMES = (
     lists = "chemical_shift_lists.csv.gz",
     comparisons = "chemical_shift_comparisons.csv.gz"
 )
+# Dataset entries with the mutation entries found by NMR, read by scripts 23-25.
+const ENTRIES_FILENAME = "dataset_entries.csv.gz"
 
 """
     parse_command_line(args)
@@ -45,15 +50,21 @@ Build residue labels from BMRB chemical shifts for DisProt proteins: disorder
 from free-state shifts, binding from comparable free/bound pairs.
 
 Input: `disprot_bmrb_mapping.csv.gz` (21_disprot_bmrb_mapping.jl) and the BMRB
-entries cached by that script. Outputs, keyed by `protein_disprot_id` and
-`protein_id`:
-- `chemical_shift_labels.csv.gz`: one row per DisProt protein with
+entries cached by that script. Each shift list goes to an entry: `canonical`,
+or a `mutation` entry when its BMRB entity has variants (substitutions,
+deletions, insertions) on the DisProt binding region ± `--binding_flank`
+residues; free and bound lists are paired within an entry. Outputs, keyed by
+`protein_disprot_id`, `protein_id` and `entry_id`:
+- `chemical_shift_labels.csv.gz`: one row per entry with
   `Label_chemical_shift`, `Label_chemical_shift_disorder`,
   `Label_chemical_shift_binding` (one value per UniProt residue);
 - `chemical_shift_lists.csv.gz`: every shift list, used or not, and why;
 - `chemical_shift_comparisons.csv.gz`: every bound × free comparison with each
-  criterion (pH, temperature, ionic strength, buffer, solvent, 15N window,
-  field, spectrometer).
+  criterion (pH, temperature, ionic strength, buffer, solvent, 15N window) and,
+  for information only, the field and the spectrometer (never used to accept
+  or reject a comparison);
+- `dataset_entries.csv.gz`: the dataset entries of `--dataset_path` plus the
+  mutation entries found by NMR only (input of scripts 23 to 25).
 
 Run from repository root:
   julia scripts/22_chemical_shift_labels.jl
@@ -67,7 +78,7 @@ The script activates and instantiates `scripts/Project.toml` internally.
 
     @add_arg_table! settings begin
         "--dataset_path"
-        help = "Input final dataset CSV (gzip)."
+        help = "Dataset entries CSV (gzip) from 20_aggregated_labels.jl (the final dataset CSV also works: canonical entries only)."
         arg_type = String
         default = DEFAULT_DATASET_PATH
         "--mapping_path"
@@ -83,11 +94,11 @@ The script activates and instantiates `scripts/Project.toml` internally.
         arg_type = Float64
         default = defaults.min_identity
         "--binding_flank"
-        help = "No mutation accepted on DisProt binding residues extended by this many residues on each side."
+        help = "Variants (substitutions, insertions, deletions) of the BMRB entity on DisProt binding residues extended by this many residues on each side define mutation entries."
         arg_type = Int
         default = defaults.binding_flank
         "--max_indels"
-        help = "Maximum insertions/deletions in the entity alignment."
+        help = "Maximum insertions/deletions in the entity alignment (-1: no limit)."
         arg_type = Int
         default = defaults.max_indels
         "--min_aligned"
@@ -126,7 +137,7 @@ The script activates and instantiates `scripts/Project.toml` internally.
         arg_type = Int
         default = defaults.min_run_hn
         "--require"
-        help = "Comparability criteria that must not differ, comma-separated among $(join(CHEMICAL_SHIFT_CRITERIA, ", "))."
+        help = "Comparability criteria that must not differ, comma-separated among $(join(CHEMICAL_SHIFT_CRITERIA, ", ")) (field and spectrometer are never used)."
         arg_type = String
         default = join(defaults.required_criteria, ",")
         "--strict_metadata"
@@ -226,13 +237,15 @@ end
 function main()
     options = parse_command_line(ARGS)
     output_paths = map(name -> joinpath(options.output_dir, name), OUTPUT_FILENAMES)
+    entries_path = joinpath(options.output_dir, ENTRIES_FILENAME)
     readme_path = joinpath(options.output_dir, "README.md")
-    remove_files(vcat(collect(output_paths), [readme_path]))
+    remove_files(vcat(collect(output_paths), [entries_path, readme_path]))
 
     dataset = read_final_dataset_csv(options.dataset_path)
     mapping = DataFrame(CSV.File(options.mapping_path;
         types = Dict(:protein_disprot_id => String, :protein_id => String,
-            :bmrb_id => String, :shift_list_id => String, :status => String,
+            :entry_id => String, :bmrb_id => String, :shift_list_id => String, :status =>
+                String,
             :state => String)))
 
     result = build_chemical_shift_labels(dataset, mapping; cache_dir = options.cache_dir,
@@ -240,6 +253,9 @@ function main()
     for name in keys(OUTPUT_FILENAMES)
         _write_csv_gz(result[name], output_paths[name])
     end
+    entries = build_dataset_entries(dataset, result.labels)
+    _write_csv_gz(entries, entries_path)
+    n_nmr_entries = nrow(entries) - nrow(dataset)
 
     comparisons = result.comparisons
     rejected = comparisons[.!comparisons.accepted, :]
@@ -256,13 +272,20 @@ free list, from chemical-shift perturbations (CSP) and lost peaks in runs of
 consecutive residues. `$(OUTPUT_FILENAMES.lists)` gives, for every shift list,
 whether it was used and why; `$(OUTPUT_FILENAMES.comparisons)` gives every
 bound × free comparison with each criterion (`same`, `different`, `unknown`),
-`accepted` (no required criterion differs) and `selected` (pair used), and
+`accepted` (no required criterion differs) and `selected` (pair used), the
+field and the spectrometer for information only (never used to accept, reject
+or select a comparison), and
 the buffering species of both samples (buffers are compared on their species
 only: additives and salts are ignored, concentrations may differ). Shift lists
-need an entity identical to UniProt on the DisProt binding region ±
-$(options.settings.binding_flank) residues and at least
-$(options.settings.min_identity) identical overall; mutated residues elsewhere
-are not used.
+go to the entry given by the variants of their BMRB entity on the DisProt
+binding region ± $(options.settings.binding_flank) residues (substitutions,
+deletions, insertions: `canonical` without variant there, otherwise a
+`mutation` entry `<protein_id>_<variants>`, e.g. `L37A`, `L40del`,
+`40_41insGG`); free and bound lists are paired within an entry only. The
+entity needs at least $(options.settings.min_identity) identity overall;
+mismatched residues elsewhere are not used. `$(ENTRIES_FILENAME)` is the
+dataset entries file with the mutation entries found by NMR only, read by
+scripts 23 to 25.
 """,
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "22_chemical_shift_labels.jl")),
         inputs = ["Dataset" => _relpath_from_repo(options.dataset_path),
@@ -274,11 +297,15 @@ are not used.
             value_counts(result.lists, [:state, :reason], "shift lists"),
             ["accepted comparisons" => count(comparisons.accepted)],
             criterion_counts,
-            ["Proteins that failed" => join(result.failed_proteins, ", ")]),
+            [
+                ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_nmr_entries) mutation entries added by NMR)",
+                "labels: mutation entries" => count(==("mutation"), result.labels.state),
+                "Proteins that failed" => join(result.failed_proteins, ", ")]),
         parameters = [string(k) => v for (k, v) in pairs(options.settings)],
         columns = _CHEMICAL_SHIFT_LABELS_COLUMN_DEFINITIONS)
 
-    println("Chemical shift labels written to $(options.output_dir) (proteins=$(nrow(result.labels)), shift lists used=$(count(result.lists.used))/$(nrow(result.lists)), failed=$(length(result.failed_proteins))).")
+    println("Chemical shift labels written to $(options.output_dir) (entries=$(nrow(result.labels)), shift lists used=$(count(result.lists.used))/$(nrow(result.lists)), mutation entries=$(count(==("mutation"), result.labels.state)), failed=$(length(result.failed_proteins))).")
+    println("Dataset entries written to $(entries_path) ($(nrow(entries)) entries, $(n_nmr_entries) mutation entries added by NMR).")
     nothing
 end
 

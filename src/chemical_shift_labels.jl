@@ -6,11 +6,16 @@ using Statistics
 #
 # Input: `disprot_bmrb_mapping.csv.gz` (script 21) and the cached BMRB entries.
 # 1. Every shift list of the protein entity is renumbered on the UniProt
-#    sequence (entity alignment, numbering and residue-type checks).
+#    sequence (entity alignment, numbering and residue-type checks). Variants
+#    of the entity on the DisProt binding region ± flank (substitutions,
+#    deletions, insertions) define the entry of the list: `canonical` without
+#    variant there, otherwise a `mutation` entry (`details`, e.g. `L37A`,
+#    `L40del`, `40_41insGG`) analysed on its own. Variants elsewhere are not
+#    used (mismatched residues dropped, inserted residues have no position).
 # 2. Free state: disorder is called from secondary shifts Δδ(Cα) − Δδ(Cβ) and
 #    the amide 1H window (residues of IDRs have random-coil shifts).
 # 3. Bound state: each bound list is compared with the most similar comparable
-#    free list (pH, temperature, ionic strength, buffer, solvent, 15N window);
+#    free list of the same entry (pH, temperature, ionic strength, buffer, solvent, 15N window);
 #    binding residues have a chemical-shift perturbation (CSP) above threshold
 #    or a peak that disappears, in runs of consecutive residues.
 # 4. Per residue: p_disorder = disordered calls / evaluable free lists,
@@ -33,10 +38,11 @@ using Statistics
     CHEMICAL_SHIFT_DEFAULT_SETTINGS
 
 Default settings of `build_chemical_shift_labels`:
-- `min_identity`, `max_indels`, `min_aligned`: BMRB entity / UniProt alignment
-  required; mismatched (mutated) residues are not used
-- `binding_flank`: no mismatch accepted on DisProt binding residues extended by
-  this many residues on each side (the list is rejected otherwise)
+- `min_identity`, `max_indels` (`-1`: no limit), `min_aligned`: BMRB entity /
+  UniProt alignment required
+- `binding_flank`: variants (substitutions, indels) of the entity on DisProt
+  binding residues extended by this many residues on each side define a
+  `mutation` entry; mismatched residues elsewhere are not used
 - `strict_numbering`: reject a list whose residue numbering does not match the
   entity sequence on 100 % of atoms
 - `trim_ends`: first and last residues of the construct not analysed (flexible ends)
@@ -64,7 +70,7 @@ Default settings of `build_chemical_shift_labels`:
 """
 const CHEMICAL_SHIFT_DEFAULT_SETTINGS = (
     min_identity = MIN_IDENTITY_OUTSIDE_BINDING, binding_flank = BINDING_REGION_FLANK,
-    max_indels = 0, min_aligned = 5, strict_numbering = true,
+    max_indels = -1, min_aligned = 5, strict_numbering = true,
     trim_ends = 5, random_coil = :ncidp, secondary_shift_threshold = 1.0,
     hn_min = 7.8, hn_max = 8.6, min_run = 3, min_run_hn = 5,
     max_delta_pH = 0.5, max_delta_temperature = 10.0, max_delta_ionic = 10.0,
@@ -143,21 +149,64 @@ function _random_coil(sequence::AbstractString, position::Integer, residue::Char
 end
 
 """
+    _alignment_variants(entity_sequence, protein_sequence, mapping, protected)
+
+Variants of a BMRB entity against the UniProt sequence on the `protected`
+positions (DisProt binding region ± flank), from the alignment `mapping`
+(entity position => UniProt position): substitutions (`L37A`), UniProt residues
+missing inside the aligned region (`L40del`) and entity residues inserted
+between two aligned residues (`40_41insGG`, kept when a flanking UniProt
+residue is protected). Returns the variants as `_parse_variants` does.
+"""
+function _alignment_variants(entity_sequence::AbstractString,
+        protein_sequence::AbstractString, mapping::AbstractDict{<:Integer, <:Integer},
+        protected::AbstractVector{Bool})
+    variants = _parse_variants(missing)
+    isempty(mapping) && return variants
+    entity, protein = collect(entity_sequence), collect(protein_sequence)
+    n = length(protein)
+    is_protected(u) = 1 <= u <= n && protected[u]
+    aligned = sort!(collect(mapping))
+    for (e, u) in aligned
+        is_protected(u) && entity[e] != protein[u] &&
+            push!(variants,
+                (kind = :substitution, position = u, reference = protein[u],
+                    observed = string(entity[e])))
+    end
+    mapped = Set(values(mapping))
+    first_u, last_u = extrema(values(mapping))
+    for u in first_u:last_u
+        u in mapped || !is_protected(u) ||
+            push!(variants, (kind = :deletion, position = u, reference = protein[u],
+                observed = ""))
+    end
+    for ((e1, u1), (e2, _)) in zip(aligned[1:(end - 1)], aligned[2:end])
+        e2 > e1 + 1 && (is_protected(u1) || is_protected(u1 + 1)) || continue
+        push!(variants,
+            (kind = :insertion, position = u1, reference = ' ',
+                observed = String(entity[(e1 + 1):(e2 - 1)])))
+    end
+    variants
+end
+
+"""
     _residue_shift_table(table, target_entity_id, single_polymer, alignment,
-        entity_sequence, protein_sequence, settings; protected = falses(length(protein_sequence)))
+        entity_sequence, protein_sequence, settings;
+        entry_substitutions = Dict{Int, Char}())
 
 Turn `Atom_chem_shift` rows (one per atom) of the protein entity into one row per
 UniProt position with `H`, `N`, `CA`, `CB` and `C` shifts. Residues that differ
 from the UniProt sequence (alignment mismatch or assigned residue type) are not
-used. Returns `(table, reason)`: `table` is `nothing` when the list is
-rejected, with `reason` in `no_atom_columns`, `no_numbering_column`,
-`numbering_mismatch`, `mutation_in_binding_region` (a mutated residue on a
-`protected` position) or `no_backbone_shift`.
+used, except the substitutions of the entry of the list
+(`entry_substitutions`, UniProt position => entity residue). Returns
+`(table, reason)`: `table` is `nothing` when the list is rejected, with
+`reason` in `no_atom_columns`, `no_numbering_column`, `numbering_mismatch` or
+`no_backbone_shift`.
 """
 function _residue_shift_table(table::AbstractDataFrame, target_entity_id::AbstractString,
         single_polymer::Bool, alignment, entity_sequence::AbstractString,
         protein_sequence::AbstractString, settings;
-        protected::AbstractVector{Bool} = falses(length(protein_sequence)))
+        entry_substitutions::AbstractDict{<:Integer, Char} = Dict{Int, Char}())
     columns = names(table)
     ("Atom_ID" in columns && "Val" in columns) || return (nothing, "no_atom_columns")
     has_entity = "Entity_ID" in columns
@@ -165,7 +214,11 @@ function _residue_shift_table(table::AbstractDataFrame, target_entity_id::Abstra
     keep(row) = !has_entity || _bmrb_value(row.Entity_ID) == target_entity_id ||
                 (single_polymer && _bmrb_value(row.Entity_ID) === nothing)
     entity = collect(entity_sequence)
+    # Sequence of the entry on the UniProt numbering.
     protein = collect(protein_sequence)
+    for (position, residue) in entry_substitutions
+        protein[position] = residue
+    end
 
     candidates = [c for c in ("Seq_ID", "Comp_index_ID") if c in columns]
     isempty(candidates) && return (nothing, "no_numbering_column")
@@ -198,8 +251,8 @@ function _residue_shift_table(table::AbstractDataFrame, target_entity_id::Abstra
         (position <= settings.trim_ends || position > n_entity - settings.trim_ends) &&
             continue
         uniprot_position = get(alignment.mapping, position, 0)
-        uniprot_position == 0 && continue   # tag, linker, outside the alignment
-        # Mutated residue (alignment mismatch): not the UniProt residue.
+        uniprot_position == 0 && continue   # tag, linker, insertion, outside the alignment
+        # Mismatched residue that is not a variant of the entry: not used.
         entity[position] == protein[uniprot_position] || continue
         atom = uppercase(strip(row.Atom_ID))
         atom = atom == "HN" ? "H" : atom
@@ -222,8 +275,6 @@ function _residue_shift_table(table::AbstractDataFrame, target_entity_id::Abstra
     end
     if has_residue_type
         mutated = [_one_letter_code(result.comp[i]) != result.aa[i] for i in 1:nrow(result)]
-        any(i -> mutated[i] && protected[result.pos[i]], 1:nrow(result)) &&
-            return (nothing, "mutation_in_binding_region")
         result = result[.!mutated, :]
         nrow(result) == 0 && return (nothing, "no_backbone_shift")
     end
@@ -612,18 +663,20 @@ Empty output tables (schemas) of `build_chemical_shift_labels`.
 """
 function _empty_chemical_shift_tables()
     labels = DataFrame(protein_disprot_id = String[], protein_id = String[],
+        entry_id = String[], state = String[], details = Union{Missing, String}[],
         n_free_lists = Int[], n_pairs = Int[], free_lists = String[],
         pairs = Union{Missing, String}[], disprot = String[], cs_n_free = String[],
         cs_n_pairs = String[], Label_chemical_shift = String[],
         Label_chemical_shift_disorder = String[], Label_chemical_shift_binding = String[])
     lists = DataFrame(protein_disprot_id = String[], protein_id = String[],
-        bmrb_id = String[], shift_list_id = Union{Missing, String}[], state = String[],
+        entry_id = Union{Missing, String}[], bmrb_id = String[], shift_list_id = Union{
+            Missing, String}[], state = String[],
         used = Bool[], reason = String[], n_residues = Union{Missing, Int}[],
         disorder_method = Union{Missing, String}[], n_disordered = Union{Missing, Int}[],
         n_binding = Union{Missing, Int}[])
     # `Pair{Symbol, Any}` keeps each column type (a plain `vcat` would promote them).
     columns = Pair{Symbol, Any}[:protein_disprot_id => String[], :protein_id => String[],
-        :bound_bmrb_id => String[], :bound_shift_list_id => String[],
+        :entry_id => String[], :bound_bmrb_id => String[], :bound_shift_list_id => String[],
         :free_bmrb_id => String[], :free_shift_list_id => String[]]
     append!(columns,
         [c => String[]
@@ -645,10 +698,10 @@ end
         protected = falses(length(protein_sequence)))
 
 Rebuild one usable shift list (`row` of the BMRB mapping table) from its parsed
-entry `json`: residue table and comparability metadata. A construct with a
-mismatch on a `protected` position (DisProt binding region and its flanks) is
-rejected (`mutation_in_binding_region`). Returns `(experiment, reason)` with
-`experiment === nothing` when rejected.
+entry `json`: residue table and comparability metadata. `details` gives the
+variants of the construct on the `protected` positions (DisProt binding region
+and its flanks; `missing`: canonical entry, see `_alignment_variants`).
+Returns `(experiment, reason)` with `experiment === nothing` when rejected.
 """
 function _shift_list_experiment(row, json, protein_sequence::AbstractString, settings;
         protected::AbstractVector{Bool} = falses(length(protein_sequence)))
@@ -658,10 +711,12 @@ function _shift_list_experiment(row, json, protein_sequence::AbstractString, set
     target === nothing && return (nothing, "no_polypeptide")
     target_index, alignment = target
     entity = entities[target_index, :]
-    entity_residues = collect(entity.sequence)
-    protein_residues = collect(protein_sequence)
-    any(((e, u),) -> protected[u] && entity_residues[e] != protein_residues[u],
-        collect(alignment.mapping)) && return (nothing, "mutation_in_binding_region")
+    # Variants on the binding region ± flank: entry of the list.
+    variants = _alignment_variants(entity.sequence, protein_sequence, alignment.mapping,
+        protected)
+    details = _format_variants(variants)
+    substitutions = Dict(v.position => only(v.observed)
+    for v in variants if v.kind == :substitution)
     shift_list = findfirst(
         s -> s.category == "assigned_chemical_shifts" &&
              _bmrb_tag(s, "ID") == string(row.shift_list_id),
@@ -674,7 +729,7 @@ function _shift_list_experiment(row, json, protein_sequence::AbstractString, set
     single_polymer = count(==("polymer"), entities.type) == 1
     residues, reason = _residue_shift_table(vcat(atom_tables...; cols = :union),
         entity.entity_id, single_polymer, alignment, entity.sequence, protein_sequence,
-        settings; protected = protected)
+        settings; entry_substitutions = substitutions)
     residues === nothing && return (nothing, reason)
 
     condition_id = _bmrb_tag(shift_list, "Sample_condition_list_ID")
@@ -683,7 +738,8 @@ function _shift_list_experiment(row, json, protein_sequence::AbstractString, set
     metadata = _bmrb_shift_list_metadata(shift_list,
         _bmrb_entry_metadata(saveframes, entities))
     experiment = (bmrb_id = string(row.bmrb_id), shift_list_id = string(row.shift_list_id),
-        state = String(row.state), residues = residues, pH = condition.pH,
+        state = String(row.state), details = details, residues = residues,
+        pH = condition.pH,
         temperature_K = condition.temperature_K,
         ionic_strength_mM = condition.ionic_strength_mM, fields_MHz = metadata.fields_MHz,
         spectrometers = metadata.spectrometers, buffer_mM = metadata.buffer_mM,
@@ -706,7 +762,9 @@ function _mapping_rejection_reason(row, settings)
         return "low_entity_identity"
     coalesce(row.entity_n_aligned, 0) < settings.min_aligned &&
         return "few_aligned_residues"
-    coalesce(row.entity_indels, typemax(Int)) > settings.max_indels && return "indels"
+    settings.max_indels >= 0 &&
+        coalesce(row.entity_indels, typemax(Int)) > settings.max_indels &&
+        return "indels"
     nothing
 end
 
@@ -714,52 +772,86 @@ end
     _protein_chemical_shift_tables(protein_disprot_id, protein_id, sequence,
         residue_labels, mapping_rows, entry_json, settings)
 
-Labels, shift-list log and free/bound comparisons of one protein. `entry_json`
-returns the parsed BMRB entry for an entry ID.
+Labels, shift-list log and free/bound comparisons of one protein (`sequence`:
+UniProt sequence). Every usable shift list goes to the entry given by its
+variants on the DisProt binding region ± flank (`canonical`, or a `mutation`
+entry `<protein_id>_<variants>`); free and bound lists are only paired within
+an entry, and each entry with a usable free list gets one labels row.
+`entry_json` returns the parsed BMRB entry for an entry ID.
 """
 function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         protein_id::AbstractString, sequence::AbstractString,
         residue_labels::AbstractVector{<:Integer}, mapping_rows::AbstractDataFrame,
         entry_json::Function, settings)
     tables = _empty_chemical_shift_tables()
-    ids = (String(protein_disprot_id), String(protein_id))
-    log_list(row, used, reason; n_residues = missing, method = missing,
+    log_list(row, entry_id, used, reason; n_residues = missing, method = missing,
         n_disordered = missing, n_binding = missing) = push!(tables.lists,
-        (ids..., string(row.bmrb_id),
+        (String(protein_disprot_id), String(protein_id), entry_id, string(row.bmrb_id),
             ismissing(row.shift_list_id) ? missing :
             string(row.shift_list_id),
             String(coalesce(row.state, "missing")), used, reason, n_residues, method,
             n_disordered, n_binding))
 
     protected = _binding_region_mask(residue_labels; flank = settings.binding_flank)
-    free, bound = NamedTuple[], NamedTuple[]
+    by_entry = Dict{Union{Missing, String}, Vector{NamedTuple}}()
     for row in eachrow(mapping_rows)
         reason = _mapping_rejection_reason(row, settings)
         if reason !== nothing
-            log_list(row, false, reason)
+            log_list(row, missing, false, reason)
             continue
         end
         experiment, reason = _shift_list_experiment(row, entry_json(string(row.bmrb_id)),
             sequence, settings; protected = protected)
         if experiment === nothing
-            log_list(row, false, reason)
+            log_list(row, missing, false, reason)
             continue
         end
-        push!(experiment.state == "free" ? free : bound, (
-            row = row, experiment = experiment))
+        push!(get!(by_entry, experiment.details, NamedTuple[]),
+            (row = row, experiment = experiment))
     end
 
+    for details in sort!(collect(keys(by_entry)); by = d -> (
+        !ismissing(d), coalesce(d, "")))
+        entry = ismissing(details) ?
+                (entry_id = String(protein_id), state = ENTRY_STATE_CANONICAL,
+            details = missing) :
+                (entry_id = _mutation_entry_id(protein_id, details),
+            state = ENTRY_STATE_MUTATION, details = details)
+        _entry_chemical_shift_tables!(tables,
+            (String(protein_disprot_id), String(protein_id)), entry,
+            _apply_substitutions(sequence, details), residue_labels, by_entry[details],
+            settings, log_list)
+    end
+    tables
+end
+
+"""
+    _entry_chemical_shift_tables!(tables, ids, entry, sequence, residue_labels,
+        experiments, settings, log_list)
+
+Free-state disorder, free/bound pairs and per-residue labels of one entry
+(`sequence`: entry sequence on the UniProt numbering) from its usable
+`experiments` (`(row, experiment)` named tuples); appends to `tables`.
+`log_list(row, entry_id, used, reason; ...)` records a shift list.
+"""
+function _entry_chemical_shift_tables!(tables, ids, entry, sequence::AbstractString,
+        residue_labels::AbstractVector{<:Integer}, experiments, settings,
+        log_list::Function)
+    ids = (ids..., entry.entry_id)
+    free = [item for item in experiments if item.experiment.state == "free"]
+    bound = [item for item in experiments if item.experiment.state != "free"]
     # Free state: disorder calls.
     free_used = NamedTuple[]
     for item in free
         method = _call_disorder!(item.experiment.residues, sequence, settings)
         calls = item.experiment.residues.disorder
         if all(ismissing, calls)
-            log_list(item.row, false, "no_evaluable_residue";
+            log_list(item.row, entry.entry_id, false, "no_evaluable_residue";
                 n_residues = nrow(item.experiment.residues), method = method)
             continue
         end
-        log_list(item.row, true, "used"; n_residues = nrow(item.experiment.residues),
+        log_list(item.row, entry.entry_id, true, "used";
+            n_residues = nrow(item.experiment.residues),
             method = method, n_disordered = count(x -> coalesce(x, false), calls))
         push!(free_used, item)
     end
@@ -769,7 +861,8 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
     for item in bound
         b = item.experiment
         if isempty(free_used)
-            log_list(item.row, false, "no_free_state"; n_residues = nrow(b.residues))
+            log_list(item.row, entry.entry_id, false,
+                "no_free_state"; n_residues = nrow(b.residues))
             continue
         end
         candidates = []
@@ -789,7 +882,8 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
             push!(comparison_rows, nrow(tables.comparisons))
         end
         if isempty(candidates)
-            log_list(item.row, false, "no_comparable_free"; n_residues = nrow(b.residues))
+            log_list(item.row, entry.entry_id, false,
+                "no_comparable_free"; n_residues = nrow(b.residues))
             continue
         end
         # Fewest unknown criteria, then closest conditions, then most residues.
@@ -801,7 +895,8 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         tables.comparisons.selected[row_index] = true
         result = _chemical_shift_pair(f.residues, b.residues, settings)
         if result === nothing
-            log_list(item.row, false, "few_common_residues"; n_residues = nrow(b.residues))
+            log_list(item.row, entry.entry_id, false,
+                "few_common_residues"; n_residues = nrow(b.residues))
             continue
         end
         n_binding = count(result.table.binding)
@@ -810,14 +905,15 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         tables.comparisons.csp_threshold_disorder[row_index] = result.threshold_disorder
         tables.comparisons.csp_threshold_order[row_index] = result.threshold_order
         log_list(
-            item.row, true, "used"; n_residues = nrow(b.residues), n_binding = n_binding)
+            item.row, entry.entry_id, true, "used";
+            n_residues = nrow(b.residues), n_binding = n_binding)
         push!(cs_pairs, (free = f, bound = b, result = result))
     end
 
     isempty(free_used) && return tables
 
-    # Per-residue aggregation.
-    n_positions = length(sequence)
+    # Per-residue aggregation (UniProt numbering).
+    n_positions = length(residue_labels)
     n_disordered, n_ordered = zeros(Int, n_positions), zeros(Int, n_positions)
     for item in free_used, i in 1:nrow(item.experiment.residues)
 
@@ -845,7 +941,7 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
 
     list_name(e) = "$(e.bmrb_id):$(e.shift_list_id)"
     push!(tables.labels,
-        (ids..., length(free_used), length(cs_pairs),
+        (ids..., entry.state, entry.details, length(free_used), length(cs_pairs),
             join([list_name(item.experiment) for item in free_used], ";"),
             isempty(cs_pairs) ? missing :
             join(["$(list_name(p.free))>$(list_name(p.bound))" for p in cs_pairs], ";"),
@@ -863,16 +959,21 @@ end
 
 Build chemical-shift residue labels for the dataset proteins of `bmrb_mapping`
 (output of `build_disprot_bmrb_mapping_table`), reading the BMRB entries from
-`cache_dir` (downloaded when missing).
+`cache_dir` (downloaded when missing). Only the canonical rows of `dataset`
+(and of `bmrb_mapping`) are read: each shift list goes to the entry given by
+its variants on the DisProt binding region ± flank (`canonical` or `mutation`,
+see `_protein_chemical_shift_tables`).
 
 Returns `(labels, lists, comparisons, failed_proteins)`:
-- `labels`: one row per DisProt protein with at least one usable free list;
+- `labels`: one row per entry (`entry_id`, `state`, `details`) with at least
+  one usable free list;
   vectors have one value per UniProt residue (`NaN` = no NMR data):
   - `Label_chemical_shift`: `0` ordered, `1 + p_binding` disordered
     (`p_disorder ≥ p_disorder_threshold`; `1` when no pair covers the residue)
   - `Label_chemical_shift_disorder`: `p_disorder`, fraction of free lists calling the residue disordered
   - `Label_chemical_shift_binding`: `p_binding` on disordered residues covered by a pair
-- `lists`: every BMRB shift list of the protein, with `used` and `reason`
+- `lists`: every BMRB shift list of the protein, with its entry (`entry_id`,
+  empty when rejected before reading the shifts), `used` and `reason`
 - `comparisons`: every bound × usable free list comparison, with each criterion
   (`same` / `different` / `unknown`), `accepted` and `selected`; the `field`
   and `spectrometer` columns are information only (never used to accept,
@@ -895,9 +996,14 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
         [:protein_disprot_id, :protein_id, :bmrb_id, :status, :state, :shift_list_id,
             :entity_identity, :entity_n_aligned, :entity_indels], "bmrb_mapping")
 
-    labels_by_protein = _dataset_residue_labels_by_protein(dataset)
-    sequences = Dict(String(r.protein_id) => uppercase(string(r.sequence))
-    for r in eachrow(dataset) if !ismissing(r.sequence))
+    # Canonical proteins (UniProt sequence): the entries of the shift lists are
+    # found here from their variants.
+    proteins = Dict{String, Any}()
+    for r in eachrow(dataset)
+        (ismissing(r.sequence) || ismissing(r.residue_labels)) && continue
+        _entry_state(r) == ENTRY_STATE_CANONICAL || continue
+        proteins[String(r.protein_id)] = r
+    end
     tables = _empty_chemical_shift_tables()
     failed = String[]
     entry_cache = Dict{String, Any}()
@@ -906,17 +1012,23 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
             "$(BMRB_API_URL)/entry/$(bmrb_id)"; get_request = get_request)
     end
 
-    groups = groupby(DataFrame(bmrb_mapping), :protein_id; sort = true)
+    # Mapping rows of the canonical proteins (a mapping with `entry_id` may also
+    # have rows aligned on mutation entries: not used).
+    mapping = DataFrame(bmrb_mapping)
+    "entry_id" in names(mapping) &&
+        filter!(r -> _entry_id(r) == String(r.protein_id), mapping)
+    groups = groupby(mapping, :protein_id; sort = true)
     logger("Proteins with BMRB entries: $(length(groups))")
     for (index, rows) in enumerate(groups)
         protein_id = String(first(rows.protein_id))
-        (haskey(sequences, protein_id) && haskey(labels_by_protein, protein_id)) || continue
+        row = get(proteins, protein_id, nothing)
+        row === nothing && continue
         empty!(entry_cache)
         try
-            protein = _protein_chemical_shift_tables(
-                String(first(rows.protein_disprot_id)),
-                protein_id, sequences[protein_id], labels_by_protein[protein_id], rows,
-                entry_json, settings)
+            protein = _protein_chemical_shift_tables(String(row.protein_disprot_id),
+                protein_id, uppercase(string(row.sequence)),
+                _decode_residue_labels(string(row.residue_labels)), rows, entry_json,
+                settings)
             for name in keys(tables)
                 append!(tables[name], protein[name])
             end
@@ -926,9 +1038,10 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
         end
         index % 50 == 0 && logger("  $(index)/$(length(groups)) proteins done")
     end
+    sort!(tables.labels, [:protein_disprot_id, :protein_id, :state, :entry_id])
     sort!(tables.lists, [:protein_disprot_id, :protein_id, :bmrb_id, :shift_list_id])
     sort!(tables.comparisons,
-        [:protein_disprot_id, :protein_id, :bound_bmrb_id,
+        [:protein_disprot_id, :protein_id, :entry_id, :bound_bmrb_id,
             :bound_shift_list_id, :free_bmrb_id, :free_shift_list_id])
     (labels = tables.labels, lists = tables.lists, comparisons = tables.comparisons,
         failed_proteins = failed)
@@ -942,6 +1055,7 @@ Data dictionary of the `labels` table of `build_chemical_shift_labels`.
 const _CHEMICAL_SHIFT_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
+    _DATASET_ENTRY_COLUMN_DEFINITIONS...,
     "n_free_lists" => "free-state shift lists used for disorder",
     "n_pairs" => "free/bound pairs used for binding",
     "free_lists" => "free lists used (`bmrb_id:shift_list_id`, `;`-separated)",

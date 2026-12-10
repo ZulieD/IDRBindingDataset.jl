@@ -349,10 +349,11 @@ end
     _chain_contact_positions(query, pdb_to_uniprot, hits, protein_sequence)
 
 Map one chain's residues to UniProt positions and split interface `hits`.
-Returns `(resolved, contacts, mismatches, n_mapped, n_identical)`:
+Returns `(resolved, contacts, mismatches, substitutions, n_mapped, n_identical)`:
 `resolved`/`contacts` are UniProt positions of observed / in-contact residues,
 `mismatches` the UniProt positions whose observed amino acid differs from
-`protein_sequence`, `n_mapped` the residues mapped to UniProt and `n_identical`
+`protein_sequence`, `substitutions` the `(position, observed amino acid)` pairs
+of those mismatches (`X` for an unknown residue), `n_mapped` the residues mapped to UniProt and `n_identical`
 those whose amino acid matches `protein_sequence` (used for `identity`).
 """
 function _chain_contact_positions(
@@ -363,26 +364,55 @@ function _chain_contact_positions(
 )
     sequence = collect(protein_sequence)
     resolved, contacts, mismatches = Set{Int}(), Set{Int}(), Set{Int}()
+    substitutions = Set{Tuple{Int, Char}}()
     n_mapped = n_identical = 0
     for (index, residue) in enumerate(query)
         position = get(pdb_to_uniprot, residue.id.number, 0)
         1 <= position <= length(sequence) || continue
         n_mapped += 1
-        if _one_letter_code(residue.id.name) == sequence[position]
+        observed = _one_letter_code(residue.id.name)
+        if observed == sequence[position]
             n_identical += 1
         else
             push!(mismatches, position)
+            push!(substitutions, (position, observed))
         end
         push!(resolved, position)
         index in hits && push!(contacts, position)
     end
     (resolved = resolved, contacts = contacts, mismatches = mismatches,
-        n_mapped = n_mapped, n_identical = n_identical)
+        substitutions = substitutions, n_mapped = n_mapped, n_identical = n_identical)
 end
 
-# ---------------------------------------------------------------------------
-# Contacts table (one row per protein and PDB entry)
-# ---------------------------------------------------------------------------
+"""
+    _format_mutations(sequence, substitutions)::Union{Missing, String}
+
+Encode `(position, observed amino acid)` substitutions as `;`-separated
+`<UniProt residue><position><observed residue>` (`[(27, 'P')]` on a sequence
+with `L` at 27 -> `"L27P"`), sorted by position; `missing` when empty. A
+position observed with two residues (two chains) gives two items.
+"""
+function _format_mutations(sequence::AbstractString, substitutions)::Union{Missing, String}
+    isempty(substitutions) && return missing
+    residues = collect(sequence)
+    join(
+        ["$(residues[position])$(position)$(observed)"
+         for (position, observed) in sort!(collect(substitutions))],
+        ";")
+end
+
+"""
+    _parse_mutations(text)::Vector{Tuple{Char, Int, Char}}
+
+Substitutions of `"L27P;A30G"` (written by `_format_mutations`) as
+`[('L', 27, 'P'), ('A', 30, 'G')]`; empty for `missing` or `""`. Deletions and
+insertions (`_parse_variants`) are not returned.
+"""
+function _parse_mutations(text)::Vector{Tuple{Char, Int, Char}}
+    [(v.reference, v.position, only(v.observed))
+     for v in _parse_variants(text) if v.kind == :substitution]
+end
+
 """
     _format_position_ranges(positions)::Union{Missing, String}
 
@@ -443,7 +473,8 @@ function _empty_pdb_contacts_table()::DataFrame
         chains = Union{Missing, String}[], partner_chains = Union{Missing, String}[],
         homo_chains_excluded = Union{Missing, String}[],
         partner_sequences = Union{Missing, String}[], identity = Float64[],
-        mismatch_positions = Union{Missing, String}[], resolved_positions = Union{
+        mismatch_positions = Union{Missing, String}[],
+        mutations = Union{Missing, String}[], resolved_positions = Union{
             Missing, String}[], n_contacts = Int[],
         contact_positions = Union{Missing, String}[])
 end
@@ -473,7 +504,8 @@ function _protein_pdb_contacts_row(
     entry = _pdb_entry_id(pdb)
     row(status; chains = String[], partners = String[], homo = String[],
         partner_sequences = String[],
-        identity = NaN, mismatches = Int[], resolved = Int[], contacts = Int[]) = (
+        identity = NaN, mismatches = Int[], substitutions = Tuple{Int, Char}[],
+        resolved = Int[], contacts = Int[]) = (
         protein_disprot_id = String(protein_disprot_id), protein_id = String(protein_id),
         PDB = entry, method = quality === nothing ? "missing" : quality.method,
         resolution = quality === nothing ? missing : quality.resolution,
@@ -485,6 +517,7 @@ function _protein_pdb_contacts_row(
                             join(partner_sequences, ";"),
         identity = identity,
         mismatch_positions = _format_position_ranges(mismatches),
+        mutations = _format_mutations(sequence, substitutions),
         resolved_positions = _format_position_ranges(resolved),
         n_contacts = length(contacts), contact_positions = _format_position_ranges(contacts))
 
@@ -510,6 +543,7 @@ function _protein_pdb_contacts_row(
     sifts_records = _read_sifts_residue_records(sifts)
 
     resolved, contacts, mismatches = Set{Int}(), Set{Int}(), Set{Int}()
+    substitutions = Set{Tuple{Int, Char}}()
     interface_residues = MIToS.PDB.PDBResidue[]
     n_mapped = n_identical = 0
     for chain in chains
@@ -525,6 +559,7 @@ function _protein_pdb_contacts_row(
         union!(resolved, chain_result.resolved)
         union!(contacts, chain_result.contacts)
         union!(mismatches, chain_result.mismatches)
+        union!(substitutions, chain_result.substitutions)
         n_mapped += chain_result.n_mapped
         n_identical += chain_result.n_identical
     end
@@ -540,7 +575,8 @@ function _protein_pdb_contacts_row(
     partner_sequences = sort!(unique!([_partner_chain_sequence(residues, chain)
                                        for chain in contacting]))
     row(status; chains = chains, partners = partners, homo = homo_excluded,
-        partner_sequences = partner_sequences, identity = identity, mismatches = mismatches, resolved = resolved,
+        partner_sequences = partner_sequences, identity = identity, mismatches = mismatches,
+        substitutions = substitutions, resolved = resolved,
         contacts = contacts)
 end
 
@@ -646,9 +682,10 @@ const _PDB_CONTACTS_COLUMN_DEFINITIONS = [
     "chains" => "protein chains of the PDB entry used (SIFTS chains present in the mmCIF, `;`-separated)",
     "partner_chains" => "heteromeric partner chains (polymer chains that are not copies of the protein)",
     "homo_chains_excluded" => "other copies of the protein excluded from partners (k-mer identity)",
-    "partner_sequences" => "observed sequences of the partner chains in contact with the protein (amino acids uppercase, nucleotides lowercase; sorted, unique, `;`-separated); used by 20_aggregated_labels.jl to detect PDB entries with the same partner",
+    "partner_sequences" => "observed sequences of the partner chains in contact with the protein (amino acids uppercase, nucleotides lowercase; sorted, unique, `;`-separated)",
     "identity" => "fraction of observed protein residues mapped to UniProt (all protein chains) whose amino acid matches the UniProt sequence (`NaN` if none); entries below `PDB_CONTACT_MIN_MAPPING_IDENTITY` are not used for the aggregated labels",
-    "mismatch_positions" => "UniProt positions (ranges) where an observed residue of a protein chain differs from the UniProt sequence (mutations, modified residues); not used for the aggregated labels, and an entry with one on the DisProt binding region ± `BINDING_REGION_FLANK` residues is not used",
+    "mismatch_positions" => "UniProt positions (ranges) where an observed residue of a protein chain differs from the UniProt sequence (mutations, modified residues); outside the DisProt binding region ± `BINDING_REGION_FLANK` residues they are not counted in the aggregated labels",
+    "mutations" => "the mismatches as `<UniProt residue><position><PDB residue>` (`L27P`; `X` unknown or modified residue; `;`-separated, sorted by position); those on the DisProt binding region ± `BINDING_REGION_FLANK` residues define the `mutation` entries of 20_aggregated_labels.jl",
     "resolved_positions" => "UniProt positions observed in the structure, as ranges (`12-40;55`)",
     "n_contacts" => "number of distinct UniProt positions in contact with a partner chain",
     "contact_positions" => "UniProt positions in contact with a partner chain (heavy atoms within the cutoff), as ranges; all residues, not only disordered ones"
