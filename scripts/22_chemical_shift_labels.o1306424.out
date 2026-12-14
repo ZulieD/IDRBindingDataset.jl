@@ -18,5 +18,5 @@ Proteins with BMRB entries: 877
   750/877 proteins done
   800/877 proteins done
   850/877 proteins done
-Chemical shift labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/chemical_shift_labels (entries=716, shift lists used=1632/2765, mutation entries=58, failed=0).
-Dataset entries written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/chemical_shift_labels/dataset_entries.csv.gz (3528 entries, 54 mutation entries added by NMR).
+Chemical shift labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/chemical_shift_labels (entries=757, shift lists used=1687/2765, mutation entries=58, orthologue entries=41, failed=0).
+Dataset entries written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/chemical_shift_labels/dataset_entries.csv.gz (3705 entries, 54 mutation and 39 orthologue entries added by NMR).

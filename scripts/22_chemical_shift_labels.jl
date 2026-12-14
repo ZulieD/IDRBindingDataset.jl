@@ -53,10 +53,16 @@ Input: `disprot_bmrb_mapping.csv.gz` (21_disprot_bmrb_mapping.jl) and the BMRB
 entries cached by that script. Each shift list goes to an entry: `canonical`,
 or a `mutation` entry when its BMRB entity has variants (substitutions,
 deletions, insertions) on the DisProt binding region ± `--binding_flank`
-residues; free and bound lists are paired within an entry. Outputs, keyed by
+residues; free and bound lists are paired within an entry. Lists below
+`--min_identity` identical to each other on their overlap give an `orthologue`
+entry when the group has at least one free list (bound lists optional;
+free only gives disorder labels; `identity_to_canonical` = identity to UniProt
+on its covered positions; joined with a PDB
+orthologue entry of script 20 identical to it; `--no_orthologues` to discard
+them). Outputs, keyed by
 `protein_disprot_id`, `protein_id` and `entry_id`:
-- `chemical_shift_labels.csv.gz`: one row per entry with
-  `Label_chemical_shift`, `Label_chemical_shift_disorder`,
+- `chemical_shift_labels.csv.gz`: one row per entry with the two separate
+  labels in [0, 1] `Label_chemical_shift_disorder` and
   `Label_chemical_shift_binding` (one value per UniProt residue);
 - `chemical_shift_lists.csv.gz`: every shift list, used or not, and why;
 - `chemical_shift_comparisons.csv.gz`: every bound × free comparison with each
@@ -64,7 +70,8 @@ residues; free and bound lists are paired within an entry. Outputs, keyed by
   for information only, the field and the spectrometer (never used to accept
   or reject a comparison);
 - `dataset_entries.csv.gz`: the dataset entries of `--dataset_path` plus the
-  mutation entries found by NMR only (input of scripts 23 to 25).
+  mutation and orthologue entries found by NMR (orthologue entries shared
+  with PDB updated with the merged variants; input of scripts 23 to 25).
 
 Run from repository root:
   julia scripts/22_chemical_shift_labels.jl
@@ -177,6 +184,17 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "Minimum run of consecutive binding residues."
         arg_type = Int
         default = defaults.min_run_binding
+        "--no_orthologues"
+        help = "Discard the lists below --min_identity instead of building orthologue entries (lists identical on their overlap, at least one free list)."
+        action = :store_true
+        "--orthologue_min_binding_residues"
+        help = "DisProt binding residues (label 2) an orthologue entry must cover (0: no condition)."
+        arg_type = Int
+        default = defaults.orthologue_min_binding_residues
+        "--orthologue_min_overlap"
+        help = "UniProt positions two BMRB entities (or a BMRB entity and a PDB orthologue) must both cover to be compared."
+        arg_type = Int
+        default = defaults.orthologue_min_overlap
         "--min_common_residues"
         help = "Residues with H/N in both free and bound states needed to compare them."
         arg_type = Int
@@ -216,7 +234,10 @@ The script activates and instantiates `scripts/Project.toml` internally.
             min_run_binding = parsed["min_run_binding"],
             min_common_residues = parsed["min_common_residues"],
             binding_run_mode = Symbol(parsed["binding_run_mode"]),
-            p_disorder_threshold = parsed["p_disorder_threshold"]))
+            p_disorder_threshold = parsed["p_disorder_threshold"],
+            orthologues = !parsed["no_orthologues"],
+            orthologue_min_binding_residues = parsed["orthologue_min_binding_residues"],
+            orthologue_min_overlap = parsed["orthologue_min_overlap"]))
     (
         dataset_path = normpath(parsed["dataset_path"]),
         mapping_path = normpath(parsed["mapping_path"]),
@@ -256,6 +277,10 @@ function main()
     entries = build_dataset_entries(dataset, result.labels)
     _write_csv_gz(entries, entries_path)
     n_nmr_entries = nrow(entries) - nrow(dataset)
+    n_nmr_mutations = count(==("mutation"), entries.state) -
+                      count(r -> coalesce(r, "") == "mutation",
+        "state" in names(dataset) ? dataset.state : String[])
+    n_nmr_orthologues = n_nmr_entries - n_nmr_mutations
 
     comparisons = result.comparisons
     rejected = comparisons[.!comparisons.accepted, :]
@@ -283,9 +308,9 @@ deletions, insertions: `canonical` without variant there, otherwise a
 `mutation` entry `<protein_id>_<variants>`, e.g. `L37A`, `L40del`,
 `40_41insGG`); free and bound lists are paired within an entry only. The
 entity needs at least $(options.settings.min_identity) identity overall;
-mismatched residues elsewhere are not used. `$(ENTRIES_FILENAME)` is the
-dataset entries file with the mutation entries found by NMR only, read by
-scripts 23 to 25.
+mismatched residues elsewhere are not used. $(options.settings.orthologues ? "Lists below this identity are grouped when their entities are identical on every UniProt position they both cover (no variant accepted); a group with at least one free list (bound lists optional: free only gives disorder labels) covering at least $(options.settings.orthologue_min_binding_residues) DisProt binding residue(s) gives an `orthologue` entry (`<protein_id>_orthologue_<n>`, `details` = all its variants, `observed_positions`, `identity_to_canonical`), joined with a PDB orthologue entry of script 20 when identical to it on their overlap (`orthologue_no_free_state`, `orthologue_no_binding_coverage`: groups not used)." : "Lists below this identity are discarded (no orthologue entries).") `$(ENTRIES_FILENAME)` is the
+dataset entries file with the mutation and orthologue entries found by NMR,
+read by scripts 23 to 25.
 """,
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "22_chemical_shift_labels.jl")),
         inputs = ["Dataset" => _relpath_from_repo(options.dataset_path),
@@ -298,14 +323,16 @@ scripts 23 to 25.
             ["accepted comparisons" => count(comparisons.accepted)],
             criterion_counts,
             [
-                ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_nmr_entries) mutation entries added by NMR)",
+                ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_nmr_mutations) mutation and $(n_nmr_orthologues) orthologue entries added by NMR)",
                 "labels: mutation entries" => count(==("mutation"), result.labels.state),
+                "labels: orthologue entries" =>
+                    count(==("orthologue"), result.labels.state),
                 "Proteins that failed" => join(result.failed_proteins, ", ")]),
         parameters = [string(k) => v for (k, v) in pairs(options.settings)],
         columns = _CHEMICAL_SHIFT_LABELS_COLUMN_DEFINITIONS)
 
-    println("Chemical shift labels written to $(options.output_dir) (entries=$(nrow(result.labels)), shift lists used=$(count(result.lists.used))/$(nrow(result.lists)), mutation entries=$(count(==("mutation"), result.labels.state)), failed=$(length(result.failed_proteins))).")
-    println("Dataset entries written to $(entries_path) ($(nrow(entries)) entries, $(n_nmr_entries) mutation entries added by NMR).")
+    println("Chemical shift labels written to $(options.output_dir) (entries=$(nrow(result.labels)), shift lists used=$(count(result.lists.used))/$(nrow(result.lists)), mutation entries=$(count(==("mutation"), result.labels.state)), orthologue entries=$(count(==("orthologue"), result.labels.state)), failed=$(length(result.failed_proteins))).")
+    println("Dataset entries written to $(entries_path) ($(nrow(entries)) entries, $(n_nmr_mutations) mutation and $(n_nmr_orthologues) orthologue entries added by NMR).")
     nothing
 end
 

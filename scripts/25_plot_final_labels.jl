@@ -45,8 +45,10 @@ const DEFAULT_GROUPS = "disprot;uniprot;pdb;chemical_shift;slim=10," *
                        "disprot;chemical_shift=20,disprot;slim=20," *
                        "disprot;uniprot;slim=10,disprot;pdb;chemical_shift;slim=20," *
                        "disprot;pdb;chemical_shift=3"
-# Continuous colour scale on [0, 2]: 0 grey, 1 gold, 2 red (white = not covered).
-const LABEL_COLORS = cgrad([:grey80, :gold, :red], [0.0, 0.5, 1.0])
+# Two separate [0, 1] scales (white = not covered): disorder 0 grey, 1 gold;
+# binding 0 grey, 1 red.
+const DISORDER_COLORS = cgrad([:grey80, :gold])
+const BINDING_COLORS = cgrad([:grey80, :red])
 
 """
     parse_command_line(args)
@@ -56,16 +58,20 @@ Parse command-line options for the final-label plot script.
 function parse_command_line(args)
     settings = ArgParseSettings(
         description = """
-One PNG per dataset entry with the label tracks of every source on a common [0, 2]
-scale (0 grey ordered, 1 gold disordered, 2 red binding, white not covered):
-DisProt, UniProt, PDB (Label_PDB), chemical shift (Label_chemical_shift),
-SLiM (2 on motif residues) and the final Label_aggregate_all.
+One PNG per dataset entry with two panels, disorder and binding analysed
+separately, each on a [0, 1] scale (white = not covered):
+- disorder (0 grey ordered, 1 gold disordered): DisProt,
+  Label_chemical_shift_disorder and the final Label_aggregate_all_disorder;
+- binding (0 grey, 1 red): DisProt, UniProt (Label_Uniprot binding sites),
+  Label_PDB_binding, Label_chemical_shift_binding, Label_SLiM and the final
+  Label_aggregate_all_binding.
 
 Proteins are chosen per source combination (`sources` column of
 final_labels_sources.csv.gz), those with the most disordered residues covered
 by at least two binding sources first. PNGs are written to
-<output_dir>/<combination>/<protein_disprot_id>_<entry_id>.png (entry_id = protein_id, or
-<protein_id>_<mutations> for a mutation entry of 20_aggregated_labels.jl), with
+<output_dir>/<combination>/<protein_disprot_id>_<entry_id>.png (entry_id = protein_id,
+<protein_id>_<mutations> for a mutation entry, <protein_id>_orthologue_<n> for an
+orthologue entry), with
 selected_proteins.csv.gz listing them.
 
 Run from repository root:
@@ -151,76 +157,101 @@ combination_folder(combination::AbstractString) = replace(combination, ";" => "+
 """
     protein_tracks(protein_id, entry_id, details, residue_labels, rows)
 
-Label tracks of one entry on the common `[0, 2]` scale (`NaN` = not covered;
-UniProt gives no vote on the mutated residues of a mutation entry).
+Label tracks of one entry, `(disorder, binding)`, each on the `[0, 1]` scale
+(`NaN` = not covered; UniProt gives no vote on the variant residues of a
+mutation or orthologue entry). Disorder: DisProt, NMR and final. Binding:
+DisProt, UniProt, PDB, NMR, SLiM and final (binding on DisProt disordered
+residues).
 """
 function protein_tracks(protein_id::AbstractString, entry_id::AbstractString, details,
         residue_labels, rows)
     mutated = Set(_mutated_positions(details))
     n = length(residue_labels)
-    disorder = [label >= 1 for label in residue_labels]
-    tracks = Pair{String, Vector{Float64}}["DisProt" => Float64.(residue_labels)]
+    in_idr = [label >= 1 for label in residue_labels]
+    nmr_row = get(rows.chemical_shift, entry_id, nothing)
+    final_row = rows.final[entry_id]
+    nmr_name = nmr_row === nothing ? "Chemical shift (none)" :
+               "Chemical shift ($(nmr_row.n_free_lists) free, $(nmr_row.n_pairs) pairs)"
+    nmr(column) = nmr_row === nothing ? fill(NaN, n) :
+                  _parse_label_vector(nmr_row[column])
 
-    # UniProt: 0 ordered, 1 disordered, 2 binding site on a disordered residue.
+    disorder = Pair{String, Vector{Float64}}[
+        "DisProt" => Float64.(in_idr),
+        nmr_name => nmr(:Label_chemical_shift_disorder),
+        "Final (Label_aggregate_all_disorder)" => _parse_label_vector(final_row.Label_aggregate_all_disorder)]
+
+    # DisProt: 1 on binding residues, 0 on the other disordered residues.
+    binding = Pair{String, Vector{Float64}}[
+        "DisProt" => [in_idr[p] ? Float64(residue_labels[p] == 2) : NaN for p in 1:n]]
+    # UniProt: 1 in a binding site on a disordered residue, 0 on the other ones.
     uniprot_row = get(rows.uniprot, protein_id, nothing)
     sites = uniprot_row === nothing ? Int[] :
             _parse_residue_ranges(uniprot_row.residues_binding_in_uniprot)
     if isempty(sites)
-        push!(tracks, "UniProt (no binding site)" => fill(NaN, n))
+        push!(binding, "UniProt (no binding site)" => fill(NaN, n))
     else
-        uniprot = [disorder[p] ? 1.0 : 0.0 for p in 1:n]
+        uniprot = [in_idr[p] ? 0.0 : NaN for p in 1:n]
         for p in sites
-            1 <= p <= n && disorder[p] && (uniprot[p] = 2.0)
+            1 <= p <= n && in_idr[p] && (uniprot[p] = 1.0)
         end
         for p in mutated
             1 <= p <= n && (uniprot[p] = NaN)
         end
-        push!(tracks, "UniProt" => uniprot)
+        push!(binding, "UniProt" => uniprot)
     end
-
     pdb_row = get(rows.aggregated, entry_id, nothing)
-    push!(tracks,
+    push!(binding,
         pdb_row === nothing ? "PDB (none used)" => fill(NaN, n) :
-        "PDB ($(pdb_row.n_pdb) entries)" => _parse_label_vector(pdb_row.Label_PDB))
-
-    nmr_row = get(rows.chemical_shift, entry_id, nothing)
-    push!(tracks,
-        nmr_row === nothing ? "Chemical shift (none)" => fill(NaN, n) :
-        "Chemical shift ($(nmr_row.n_free_lists) free, $(nmr_row.n_pairs) pairs)" =>
-            _parse_label_vector(nmr_row.Label_chemical_shift))
-
-    # SLiM: 2 inside a true-positive ELM instance, 1 on the other DisProt
-    # disordered residues.
+        "PDB ($(pdb_row.n_pdb) entries)" =>
+            _parse_label_vector(pdb_row.Label_PDB_binding))
+    push!(binding, nmr_name => nmr(:Label_chemical_shift_binding))
     slim_row = get(rows.slim, entry_id, nothing)
-    slim = slim_row === nothing ? fill(NaN, n) :
-           [isnan(v) ? NaN : 1.0 + v for v in _parse_label_vector(slim_row.Label_SLiM)]
-    push!(tracks, "SLiM (ELM)" => slim)
+    push!(binding,
+        "SLiM (ELM)" =>
+            slim_row === nothing ? fill(NaN, n) :
+            _parse_label_vector(slim_row.Label_SLiM))
+    push!(binding,
+        "Final (Label_aggregate_all_binding)" =>
+            _parse_label_vector(final_row.Label_aggregate_all_binding))
+    (disorder = disorder, binding = binding)
+end
 
-    final_row = rows.final[entry_id]
-    push!(tracks, "Final (Label_aggregate_all)" =>
-        _parse_label_vector(final_row.Label_aggregate_all))
-    tracks
+"""
+    track_heatmap(tracks, colors, colorbar_title; title = "")
+
+Heatmap of label tracks on `[0, 1]` (rows: sources; columns: residues), with a
+thick separator above the last (final) track.
+"""
+function track_heatmap(tracks, colors, colorbar_title::AbstractString; title = "")
+    matrix = permutedims(reduce(hcat, last.(tracks)))
+    n_tracks, n_positions = size(matrix)
+    panel = heatmap(1:n_positions, 1:n_tracks, matrix;
+        c = colors, clims = (0, 1), colorbar = true, colorbar_title = colorbar_title,
+        yflip = true, yticks = (1:n_tracks, first.(tracks)), ytickfontsize = 8,
+        xlabel = "UniProt position", title = title, titlefontsize = 10,
+        background_color_inside = :white, framestyle = :box)
+    hline!(panel, collect(0.5:1:(n_tracks + 0.5)); color = :white, lw = 2, label = false)
+    hline!(panel, [n_tracks - 0.5]; color = :black, lw = 2, label = false)
+    panel
 end
 
 """
     plot_protein(title, tracks, output_path)
 
-Heatmap of the label tracks of one protein (rows: sources; columns: residues).
+Two panels for one entry: disorder tracks (grey to gold) above binding tracks
+(grey to red), both on `[0, 1]`.
 """
 function plot_protein(title::AbstractString, tracks, output_path::AbstractString)
-    matrix = permutedims(reduce(hcat, last.(tracks)))
-    n_tracks, n_positions = size(matrix)
-    figure = heatmap(1:n_positions, 1:n_tracks, matrix;
-        c = LABEL_COLORS, clims = (0, 2), colorbar = true,
-        colorbar_title = "label (0 grey · 1 gold · 2 red)",
-        yflip = true, yticks = (1:n_tracks, first.(tracks)), ytickfontsize = 8,
-        xlabel = "UniProt position", title = "$(title)   (white = not covered)",
-        size = (clamp(3n_positions, 1000, 3200), 160 + 40n_tracks),
-        left_margin = 55Plots.mm, bottom_margin = 8Plots.mm, right_margin = 8Plots.mm,
-        background_color_inside = :white, framestyle = :box)
-    # Thick separator above the final track.
-    hline!(figure, collect(0.5:1:(n_tracks + 0.5)); color = :white, lw = 2, label = false)
-    hline!(figure, [n_tracks - 0.5]; color = :black, lw = 2, label = false)
+    n_positions = length(last(first(tracks.disorder)))
+    n_disorder, n_binding = length(tracks.disorder), length(tracks.binding)
+    figure = plot(
+        track_heatmap(tracks.disorder, DISORDER_COLORS, "disorder (0 grey · 1 gold)";
+            title = "$(title)   disorder   (white = not covered)"),
+        track_heatmap(tracks.binding, BINDING_COLORS, "binding (0 grey · 1 red)";
+            title = "binding (on disordered residues)");
+        layout = grid(2, 1; heights = [n_disorder, n_binding] ./ (n_disorder + n_binding)),
+        size = (clamp(3n_positions, 1000, 3200), 260 + 40 * (n_disorder + n_binding)),
+        left_margin = 55Plots.mm, bottom_margin = 8Plots.mm, right_margin = 8Plots.mm)
     savefig(figure, output_path)
     nothing
 end
@@ -266,7 +297,7 @@ function main()
             tracks = protein_tracks(protein_id, entry.entry_id, entry.details,
                 residue_labels[entry.entry_id], rows)
             title = ismissing(entry.details) ? "$(row.protein_disprot_id) / $(protein_id)" :
-                    "$(row.protein_disprot_id) / $(protein_id) mutation $(entry.details)"
+                    "$(row.protein_disprot_id) / $(entry.entry_id) $(entry.state) $(entry.details)"
             plot_protein(title, tracks, png)
             push!(selected,
                 (combination, rank, row.protein_disprot_id, protein_id, entry...,

@@ -46,22 +46,21 @@ function parse_command_line(args)
         description = """
 Combine the five binding evidence sources into final residue labels, one row
 per dataset entry keyed by `protein_disprot_id`, `protein_id` and `entry_id`
-(canonical protein or mutation entry of 20_aggregated_labels.jl; PDB, chemical
-shift and SLiM labels are read for the entry, UniProt sites give no vote on
-mutated residues):
+(canonical protein, mutation or orthologue entry of 20_aggregated_labels.jl /
+22_chemical_shift_labels.jl; PDB, chemical shift and SLiM labels are read for
+the entry, UniProt sites give no vote on variant residues):
 DisProt labels, UniProt binding sites (18_uniprot_binding_sites.jl), PDB
 contacts (`Label_PDB_binding`, 20_aggregated_labels.jl) and chemical shifts
 (`Label_chemical_shift_disorder` and `Label_chemical_shift_binding`,
 22_chemical_shift_labels.jl) and ELM short linear motifs (`Label_SLiM`,
 23_slim_motifs.jl).
 
-Per residue:
+Per residue, disorder and binding are aggregated separately (two labels in
+[0, 1], no combined [0, 2] label; only DisProt and NMR vote on disorder):
   Label_aggregate_all_disorder d = mean disorder vote of DisProt (0/1) and NMR
                                (0.5 when DisProt says disordered and NMR ordered)
   Label_aggregate_all_binding  b = x / n over the n binding sources covering the
                                residue (1/5 each when all five cover it), on d > 0
-  Label_aggregate_all          d + b in [0, 2]: 0 ordered, 1 disordered,
-                               2 disordered binding
 
 Run from repository root:
   julia scripts/24_final_labels.jl
@@ -144,6 +143,7 @@ function main()
     _write_csv_gz(sources, sources_path)
 
     n_mutation = count(==("mutation"), table.state)
+    n_orthologue = count(==("orthologue"), table.state)
     source_counts = [name => count(s -> name in split(s, ";"), sources.sources)
                      for name in FINAL_LABEL_SOURCES]
     combination_counts = sort!(combine(groupby(sources, :sources), nrow => :n), :n;
@@ -162,11 +162,12 @@ function main()
     _write_artifact_readme(readme_path;
         title = "Final Residue Binding Labels (DisProt, UniProt, PDB, Chemical Shift, SLiM)",
         description = """
-One row per dataset entry: the `canonical` entry of each protein and the
+One row per dataset entry: the `canonical` entry of each protein, the
 `mutation` entries (`details`: variants seen in PDB structures, script 20, or
-BMRB entities, script 22, on the DisProt binding region ± flank; PDB and
-chemical shift labels computed for the entry, SLiM instances of the protein;
-UniProt binding sites give no vote on mutated residues). Each vector column has one value per residue of the UniProt
+BMRB entities, script 22, on the DisProt binding region ± flank) and the
+`orthologue` entries (constructs below the identity filter, identical on their
+overlap); PDB and chemical shift labels computed for the entry, SLiM instances
+of the protein; UniProt binding sites give no vote on variant residues. Each vector column has one value per residue of the UniProt
 sequence. Disorder `d` is the mean disorder vote of DisProt (`0`/`1`)
 and NMR (`Label_chemical_shift_disorder`, when evaluable). On residues with
 `d > 0`, binding `b = x / n` where `n` is the number of sources covering the
@@ -176,8 +177,9 @@ fraction of used PDB entries in contact with a heteromeric partner), chemical
 shift (`Label_chemical_shift_binding`, fraction of free/bound pairs calling the
 residue binding) and SLiM (`Label_SLiM`, `1` inside a true-positive ELM
 instance, `0` on the other DisProt disordered residues). Each covering source weighs the same (`1/5` when all five cover the
-residue). `Label_aggregate_all = d + b` in `[0, 2]`; residues with
-`d = 0` get `0`. `$(DEFAULT_SOURCES_FILENAME)` lists, per entry, the sources
+residue); residues with `d = 0` get no binding value. Disorder and binding are
+two separate labels in `[0, 1]`: an NMR ordered call lowers `d`, never `b`
+(no combined `[0, 2]` label). `$(DEFAULT_SOURCES_FILENAME)` lists, per entry, the sources
 available, DisProt/NMR disorder disagreements and how many disordered residues
 are covered by 1 to 5 binding sources.
 """,
@@ -190,7 +192,8 @@ are covered by 1 to 5 binding sources.
                 _relpath_from_repo(options.chemical_shift_labels_path),
             "SLiM labels" => _relpath_from_repo(options.slim_labels_path)],
         outputs = vcat(
-            [DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(n_mutation) mutation)",
+            [
+                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(n_mutation) mutation, $(n_orthologue) orthologue)",
                 DEFAULT_SOURCES_FILENAME => "$(nrow(sources)) entries"],
             ["Entries with source $(name)" => n for (name, n) in source_counts],
             coverage),
@@ -201,7 +204,7 @@ are covered by 1 to 5 binding sources.
             ["($(DEFAULT_SOURCES_FILENAME)) $(column)" => definition
              for (column, definition) in _FINAL_LABEL_SOURCES_COLUMN_DEFINITIONS]))
 
-    println("Final labels written to $(output_path) (entries=$(nrow(table)), mutation entries=$(n_mutation)).")
+    println("Final labels written to $(output_path) (entries=$(nrow(table)), mutation entries=$(n_mutation), orthologue entries=$(n_orthologue)).")
     println("Entries per source:")
     for (name, n) in source_counts
         println("  ", rpad(name, 16), n)

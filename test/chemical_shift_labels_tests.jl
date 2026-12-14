@@ -307,6 +307,129 @@ end
     @test entries_table.sequence[2][48] == inside[48 - 4 + 2]
 end
 
+@testitem "Orthologue NMR constructs" setup = [ChemicalShiftFixtures] begin
+    using Test
+    using JSON
+    using IDRBindingDataset.DataFrames
+    using IDRBindingDataset: build_disprot_bmrb_mapping_table, build_chemical_shift_labels,
+                             build_dataset_entries, _parse_label_vector,
+                             CHEMICAL_SHIFT_DEFAULT_SETTINGS
+    F = ChemicalShiftFixtures
+
+    other(c) = c == 'W' ? 'F' : 'W'
+    "Construct with the protein positions `positions` substituted."
+    function substituted(positions)
+        characters = collect(F.CONSTRUCT)
+        for p in positions
+            characters[p - 4 + 2] = other(F.PROTEIN[p])
+        end
+        String(characters)
+    end
+    variant(p) = "$(F.PROTEIN[p])$(p)$(other(F.PROTEIN[p]))"
+    # Below the identity filter (6 substitutions on 70 residues), the same
+    # construct in a free (90020) and a bound (90021) list; 90022: free list of
+    # another construct (one more substitution on 60), without bound list (a
+    # free-only orthologue); 90023: bound list of a third construct (substitution
+    # on 65), without free list.
+    sites = [10, 20, 30, 38, 40, 45]
+    ortho = substituted(sites)
+    ortho2 = substituted(vcat(sites, 60))
+    ortho3 = substituted(vcat(sites, 65))
+    entries = Dict("90001" => F.entry("90001", F.shift_rows()),
+        "90002" => F.entry("90002", F.shift_rows(bound = true);
+            partners = [("Partner peptide", "WWPEEFLKRA")], assembly = ["1", "2"]),
+        "90020" => F.entry("90020", F.shift_rows(construct = ortho); construct = ortho),
+        "90021" => F.entry("90021", F.shift_rows(construct = ortho, bound = true);
+            construct = ortho, partners = [("Partner peptide", "WWPEEFLKRA")],
+            assembly = ["1", "2"]),
+        "90022" => F.entry("90022", F.shift_rows(construct = ortho2); construct = ortho2),
+        "90023" => F.entry("90023", F.shift_rows(construct = ortho3, bound = true);
+            construct = ortho3, partners = [("Partner peptide", "WWPEEFLKRA")],
+            assembly = ["1", "2"]))
+    cache_dir = mktempdir()
+    for (id, json) in entries
+        write(joinpath(cache_dir, "entry_$(id).json"), JSON.json(json))
+    end
+    labels = join([p in 35:74 ? (p in 50:58 ? '2' : '1') : '0' for p in 1:80])
+    dataset = DataFrame(protein_id = ["PSYN1"], protein_disprot_id = ["DP99999"],
+        sequence = [F.PROTEIN], residue_labels = [labels])
+    mapping = build_disprot_bmrb_mapping_table(dataset,
+        Dict("PSYN1" => sort(collect(keys(entries)))); cache_dir = cache_dir,
+        logger = _ -> nothing).table
+    identity = Dict(string(r.bmrb_id) => parse(Float64, string(r.entity_identity))
+    for r in eachrow(mapping))
+    @test identity["90020"] < 0.95 && identity["90022"] < 0.95
+
+    result = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
+        logger = _ -> nothing)
+    lists = Dict(r.bmrb_id => r for r in eachrow(result.lists))
+    @test lists["90020"].reason == "used" && lists["90021"].reason == "used"
+    @test lists["90020"].entry_id == "PSYN1_orthologue_1"
+    @test lists["90021"].entry_id == "PSYN1_orthologue_1"
+    # Free only: an orthologue entry with disorder labels (no pair).
+    @test lists["90022"].reason == "used"
+    @test lists["90022"].entry_id == "PSYN1_orthologue_2"
+    @test lists["90023"].reason == "orthologue_no_free_state"
+    @test result.labels.entry_id ==
+          ["PSYN1", "PSYN1_orthologue_1", "PSYN1_orthologue_2"]
+    @test result.labels.state == ["canonical", "orthologue", "orthologue"]
+    details = join(variant.(sites), ";")
+    @test result.labels.details[2] == details
+    @test result.labels.details[3] == join(variant.(vcat(sites, 60)), ";")
+    @test result.labels.observed_positions[2] == "5-74"
+    @test result.labels.n_pairs[2:3] == [1, 0]
+    # Identity to the canonical sequence on the covered positions (6 / 70, 7 / 70).
+    @test result.labels.identity_to_canonical[2] ≈ 64 / 70 atol=1e-3
+    @test result.labels.identity_to_canonical[3] ≈ 63 / 70 atol=1e-3
+    @test ismissing(result.labels.identity_to_canonical[1])
+    # Requiring binding coverage of 60 residues: no orthologue.
+    strict = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
+        settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS,
+            (orthologue_min_binding_residues = 60,)),
+        logger = _ -> nothing)
+    @test strict.labels.entry_id == ["PSYN1"]
+    @test count(==("orthologue_no_binding_coverage"), strict.lists.reason) == 3
+    # The substituted residues are used in the orthologue entry.
+    @test _parse_label_vector(result.labels.cs_n_free[2])[40] == 1
+    # The orthologue is an entry of its own in the dataset entries.
+    entries_table = build_dataset_entries(dataset, result.labels)
+    @test entries_table.state == ["canonical", "orthologue", "orthologue"]
+    @test entries_table.identity_to_canonical[2] ≈ 64 / 70 atol=1e-3
+    @test entries_table.sequence[2][40] == other(F.PROTEIN[40])
+
+    # Without orthologues: low_entity_identity, as before.
+    without = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
+        settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS, (orthologues = false,)),
+        logger = _ -> nothing)
+    @test without.labels.entry_id == ["PSYN1"]
+    @test count(==("low_entity_identity"), without.lists.reason) == 4
+
+    # A PDB orthologue entry (script 20) identical on the overlap is joined:
+    # same entry, merged variants and covered positions.
+    pdb = DataFrame(protein_id = ["PSYN1"], entry_id = ["PSYN1_orthologue_1"],
+        state = ["orthologue"], details = [join(variant.([38, 40, 45]), ";")],
+        observed_positions = ["35-78"])
+    with_pdb = build_dataset_entries(dataset, pdb)
+    joined = build_chemical_shift_labels(with_pdb, mapping; cache_dir = cache_dir,
+        logger = _ -> nothing)
+    @test joined.labels.entry_id ==
+          ["PSYN1", "PSYN1_orthologue_1", "PSYN1_orthologue_2"]
+    @test joined.labels.details[2] == details
+    @test joined.labels.observed_positions[2] == "5-78"
+    updated = build_dataset_entries(with_pdb, joined.labels)
+    @test nrow(updated) == 3
+    @test updated.observed_positions[2] == "5-78"
+    @test updated.identity_to_canonical[2] ≈ 68 / 74 atol=1e-3
+    # A PDB orthologue with another residue on 40: the NMR one is a new entry.
+    pdb.details[1] = "$(variant(38));$(F.PROTEIN[40])40A;$(variant(45))"
+    other_pdb = build_dataset_entries(dataset, pdb)
+    separate = build_chemical_shift_labels(other_pdb, mapping; cache_dir = cache_dir,
+        logger = _ -> nothing)
+    @test separate.labels.entry_id ==
+          ["PSYN1", "PSYN1_orthologue_2", "PSYN1_orthologue_3"]
+    @test nrow(build_dataset_entries(other_pdb, separate.labels)) == 4
+end
+
 @testitem "BMRB entity variants on the binding region" begin
     using Test
     using IDRBindingDataset: _alignment_variants, _format_variants, _local_alignment
@@ -372,7 +495,8 @@ end
     @test row.n_pairs == 2
     disorder = _parse_label_vector(row.Label_chemical_shift_disorder)
     binding = _parse_label_vector(row.Label_chemical_shift_binding)
-    label = _parse_label_vector(row.Label_chemical_shift)
+    # Disorder and binding only: no combined [0, 2] label.
+    @test !("Label_chemical_shift" in names(result.labels))
 
     # Construct ends (5 first / 5 last residues) are not analysed: data on 8-69.
     @test all(isnan, disorder[1:7]) && all(isnan, disorder[70:80])
@@ -380,13 +504,12 @@ end
     @test all(==(1.0), disorder[37:67])              # disordered region
     # Prolines have no amide H, hence no CSP: they keep the disorder label only.
     observed(range) = [p for p in range if F.PROTEIN[p] != 'P']
-    @test F.PROTEIN[52] == 'P' && isnan(binding[52]) && label[52] == 1.0
+    @test F.PROTEIN[52] == 'P' && isnan(binding[52]) && disorder[52] == 1.0
     # Binding 50-56 in one pair out of two (a proline gap does not break the run);
     # the isolated lost peak 58 and the 4-residue run 50-53 of 90005 are ignored.
     @test all(==(0.5), binding[observed(50:56)])
     @test binding[58] == 0.0
     @test all(==(0.0), binding[observed(37:48)])
-    @test all(==(1.5), label[observed(50:56)])
-    @test label[40] == 1.0
-    @test label[20] == 0.0
+    # Binding only on NMR-disordered residues: none on the folded region.
+    @test all(isnan, binding[10:32])
 end

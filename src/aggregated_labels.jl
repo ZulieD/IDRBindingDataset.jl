@@ -18,11 +18,17 @@ using DataFrames
 # entries carrying mutations there are grouped by their set of mutations, each
 # set giving a `mutation` entry (sequence with the mutations, `details` =
 # `L27P;A30G`) analysed by the next scripts as a protein of its own.
+# PDB entries below the identity filter are grouped when they are identical on
+# every UniProt position they both observe (no variant accepted between them);
+# each group observing at least one DisProt binding residue gives an
+# `orthologue` entry (`<protein_id>_orthologue_<n>`, `details` = all its
+# substitutions, `observed_positions`), analysed like a mutation entry.
 # Redundant entries are removed per entry: two used PDB entries are duplicates
 # when their contacts on the DisProt binding residues (label 2) are exactly the
 # same positions; only the entry with the most observed residues, then the best
 # resolution, is kept. Different contacts: both are kept.
-# Per-source labels are written here; combined final labels are computed later.
+# Per-source binding labels in [0, 1] are written here (PDB and UniProt give no
+# disorder information); combined final labels are computed later.
 #
 # Thresholds are project choices (not taken from a reference), kept as named
 # constants and exposed as keyword arguments.
@@ -98,37 +104,19 @@ function _passes_pdb_quality(
 end
 
 """
-    _source_labels(disprot, in_idr, covered, score)
+    _source_binding(in_idr, covered, score)::Vector{Float64}
 
-Per-source labels where disorder comes from DisProt (`in_idr`) restricted to
-residues `covered` by the source and labelled in DisProt (`NaN` elsewhere).
-`score[p]` in `[0, 1]` is the binding strength given by the source.
-
-Returns `(label, disorder, binding)`:
-- `label`: `0` ordered, `1 + score` disordered
-- `disorder`: `0` / `1`
-- `binding`: `score` on disordered residues, `NaN` otherwise
+Binding label of a source in `[0, 1]`: `score[p]` (binding strength given by
+the source) on the DisProt disordered residues (`in_idr`) `covered` by the
+source, `NaN` elsewhere. PDB and UniProt give no disorder information (their
+disorder would only copy DisProt): only their binding label is kept.
 """
-function _source_labels(
-        disprot::AbstractVector{Float64},
+function _source_binding(
         in_idr::AbstractVector{Bool},
         covered::AbstractVector{Bool},
         score::AbstractVector{Float64}
-)
-    n_positions = length(disprot)
-    label, disorder, binding = fill(NaN, n_positions), fill(NaN, n_positions),
-    fill(NaN, n_positions)
-    for position in 1:n_positions
-        (covered[position] && !isnan(disprot[position])) || continue
-        disorder[position] = Float64(in_idr[position])
-        if in_idr[position]
-            binding[position] = score[position]
-            label[position] = 1.0 + score[position]
-        else
-            label[position] = 0.0
-        end
-    end
-    (label = label, disorder = disorder, binding = binding)
+)::Vector{Float64}
+    [in_idr[p] && covered[p] ? score[p] : NaN for p in eachindex(in_idr)]
 end
 
 """
@@ -160,27 +148,28 @@ Return the empty output table (schema) of `build_aggregated_labels_table`.
 """
 function _empty_aggregated_labels_table()::DataFrame
     DataFrame(protein_disprot_id = String[], protein_id = String[], entry_id = String[],
-        state = String[], details = Union{Missing, String}[], sequence = String[],
+        state = String[], details = Union{Missing, String}[],
+        observed_positions = Union{Missing, String}[],
+        identity_to_canonical = Union{Missing, Float64}[], sequence = String[],
         n_pdb = Int[],
         pdb_ids = String[], has_uniprot = Bool[], disprot = String[], uniprot = String[],
-        pdb_N = String[], Label_PDB = String[],
-        Label_PDB_disorder = String[], Label_PDB_binding = String[],
-        Label_Uniprot = String[], Label_Uniprot_disorder = String[],
-        Label_Uniprot_binding = String[])
+        pdb_N = String[], Label_PDB_binding = String[], Label_Uniprot_binding = String[])
 end
 
 """
     _protein_aggregated_labels_row(protein_disprot_id, protein_id, residue_labels,
         uniprot_positions, pdb_rows; sequence, details = missing,
-        pdb_binding_scope = :binding)
+        pdb_binding_scope = :binding, entry_id = nothing, state = nothing,
+        observed_positions = missing)
 
 Aggregate one entry of a protein. `pdb_rows` are the contacts-table rows of the
 PDB entries kept for this entry; `details` its mutations (`missing`: canonical
-entry). Mismatched residues are not counted, except the mutations of the entry;
+entry). `entry_id` and `state` default to the canonical / mutation entry of
+`details`; an orthologue entry gives them with its `observed_positions`. Mismatched residues are not counted, except the mutations of the entry;
 UniProt binding sites give no vote on mutated residues. The PDB binding vote is given on DisProt binding
 residues (`pdb_binding_scope = :binding`, label `2`) or on all DisProt
 disordered residues (`:disorder`, labels `1`/`2`); other disordered residues
-get `Label_PDB = 1` and no `Label_PDB_binding`. Returns `nothing` when no PDB
+get no `Label_PDB_binding`. Returns `nothing` when no PDB
 entry has an observed residue.
 """
 function _protein_aggregated_labels_row(
@@ -191,7 +180,10 @@ function _protein_aggregated_labels_row(
         pdb_rows;
         sequence::AbstractString = "",
         details::Union{Missing, AbstractString} = missing,
-        pdb_binding_scope::Symbol = :binding
+        pdb_binding_scope::Symbol = :binding,
+        entry_id::Union{Nothing, AbstractString} = nothing,
+        state::Union{Nothing, AbstractString} = nothing,
+        observed_positions::Union{Missing, AbstractString} = missing
 )
     pdb_binding_scope in (:binding, :disorder) || throw(ArgumentError(
         "pdb_binding_scope must be :binding or :disorder, got $(pdb_binding_scope)."))
@@ -233,35 +225,31 @@ function _protein_aggregated_labels_row(
     end
 
     pdb_p = [n > 0 ? x / n : NaN for (n, x) in zip(pdb_n, pdb_x)]
-    pdb_labels = _source_labels(disprot, in_idr, pdb_n .> 0,
+    # PDB binding vote only on the residues of the scope.
+    pdb_binding = _source_binding(in_idr, (pdb_n .> 0) .& in_scope,
         [isnan(p) ? 0.0 : p for p in pdb_p])
-    # Disordered residues outside the scope: disordered (1), no PDB binding vote.
-    for position in 1:n_positions
-        (in_idr[position] && !in_scope[position] && pdb_n[position] > 0) || continue
-        pdb_labels.label[position] = 1.0
-        pdb_labels.binding[position] = NaN
-    end
-    uniprot_labels = _source_labels(disprot, in_idr,
+    uniprot_binding = _source_binding(in_idr,
         [has_uniprot && !isnan(u) for u in uniprot], [Float64(u == 2.0) for u in uniprot])
 
     is_mutation = !ismissing(details)
     (protein_disprot_id = String(protein_disprot_id), protein_id = String(protein_id),
-        entry_id = is_mutation ? _mutation_entry_id(protein_id, details) :
+        entry_id = entry_id !== nothing ? String(entry_id) :
+                   is_mutation ? _mutation_entry_id(protein_id, details) :
                    String(protein_id),
-        state = is_mutation ? ENTRY_STATE_MUTATION : ENTRY_STATE_CANONICAL,
+        state = state !== nothing ? String(state) :
+                is_mutation ? ENTRY_STATE_MUTATION : ENTRY_STATE_CANONICAL,
         details = is_mutation ? String(details) : missing,
+        observed_positions = ismissing(observed_positions) ? missing :
+                             String(observed_positions),
+        identity_to_canonical = _orthologue_identity(details, observed_positions),
         sequence = is_mutation ? _apply_mutations(uppercase(sequence), details) :
                    uppercase(sequence),
         n_pdb = length(used_pdbs), pdb_ids = join(sort!(used_pdbs), ";"),
         has_uniprot = has_uniprot, disprot = _format_label_vector(disprot),
         uniprot = _format_label_vector(uniprot),
         pdb_N = _format_label_vector(Float64.(pdb_n)),
-        Label_PDB = _format_label_vector(pdb_labels.label),
-        Label_PDB_disorder = _format_label_vector(pdb_labels.disorder),
-        Label_PDB_binding = _format_label_vector(pdb_labels.binding),
-        Label_Uniprot = _format_label_vector(uniprot_labels.label),
-        Label_Uniprot_disorder = _format_label_vector(uniprot_labels.disorder),
-        Label_Uniprot_binding = _format_label_vector(uniprot_labels.binding))
+        Label_PDB_binding = _format_label_vector(pdb_binding),
+        Label_Uniprot_binding = _format_label_vector(uniprot_binding))
 end
 
 """
@@ -270,7 +258,9 @@ end
         keep_no_info = true, keep_pdb_without_partner = false,
         min_identity = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank = BINDING_REGION_FLANK, remove_duplicates = true,
-        pdb_binding_scope = :binding)
+        pdb_binding_scope = :binding, orthologues = true,
+        orthologue_min_binding_residues = 1,
+        orthologue_min_overlap = ORTHOLOGUE_MIN_OVERLAP)
 
 Aggregate DisProt labels, UniProt binding sites (`build_uniprot_binding_sites_table`)
 and PDB contacts (`build_pdb_contacts_table`) into one row per entry: the
@@ -287,7 +277,15 @@ DisProt binding region extended by `binding_flank` residues on each side go to
 the `canonical` entry; the others are grouped by their mutations there
 (`mutations` column of the contacts table), each group giving a `mutation`
 entry (`details`, e.g. `L27P;A30G`; sequence carrying the mutations). Other
-mismatched residues are not counted. With `remove_duplicates`, PDB entries of
+mismatched residues are not counted. With `orthologues`, PDB entries below
+`min_identity` (that pass the other filters) are not discarded at once: they
+are grouped when identical on every UniProt position they both observe (at
+least `orthologue_min_overlap` of them; `_group_orthologues`, no variant
+accepted; most observed residues first), and
+each group observing at least `orthologue_min_binding_residues` DisProt
+binding residues gives an `orthologue` entry `<protein_id>_orthologue_<n>`
+(`details` = all its substitutions, `observed_positions`), aggregated like a
+mutation entry. With `remove_duplicates`, PDB entries of
 the same entry with exactly the same contacts on DisProt binding residues are
 counted once (`_remove_duplicate_pdbs`): the one with the most observed
 residues, then the best resolution.
@@ -298,10 +296,11 @@ PDB contacts are only counted on DisProt binding residues (label `2`;
 Only entries with at least one used PDB entry are returned. Returns
 `(table, pdb_log)` where `pdb_log` gives, for every contacts row, the entry it
 goes to (`entry_id`, empty when filtered before), whether it was used and why
-(`used`, `status:<status>`, `low_quality`, `low_identity`,
-`ambiguous_mutation` (two residues observed at one mutated position),
-`no_resolved_position`, `duplicate`), with `duplicate_of` the kept entry for
-duplicates.
+(`used`, `status:<status>`, `low_quality`, `low_identity` (below
+`min_identity`, no orthologue), `orthologue_no_binding_coverage` (orthologue
+group observing too few binding residues), `ambiguous_mutation` (two residues
+observed at one mutated position), `no_resolved_position`, `duplicate`), with
+`duplicate_of` the kept entry for duplicates.
 """
 function build_aggregated_labels_table(
         dataset::AbstractDataFrame,
@@ -314,7 +313,10 @@ function build_aggregated_labels_table(
         min_identity::Real = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank::Integer = BINDING_REGION_FLANK,
         remove_duplicates::Bool = true,
-        pdb_binding_scope::Symbol = :binding
+        pdb_binding_scope::Symbol = :binding,
+        orthologues::Bool = true,
+        orthologue_min_binding_residues::Integer = 1,
+        orthologue_min_overlap::Integer = ORTHOLOGUE_MIN_OVERLAP
 )
     _require_columns(dataset,
         [:protein_id, :protein_disprot_id, :sequence, :residue_labels], "dataset")
@@ -347,21 +349,34 @@ function build_aggregated_labels_table(
         (labels === nothing || sequence === nothing) && continue
 
         protected = _binding_region_mask(labels; flank = binding_flank)
-        # details (`missing` = canonical) => used contacts rows
-        groups = Dict{Union{Missing, String}, Vector{DataFrameRow}}()
+        # entry_id => (state, details, observed_positions, used contacts rows)
+        groups = Dict{String, Any}()
+        add_to_group!(entry_id, state, details, observed, row) = push!(
+            get!(groups, entry_id,
+                (state = state, details = details, observed = observed,
+                    rows = DataFrameRow[])).rows,
+            row)
+        orthologue_candidates = Tuple{Int, DataFrameRow}[]   # (pdb_log row, contacts row)
         log_start = nrow(pdb_log) + 1
         for row in eachrow(protein_rows)
             mutations = _binding_region_mutations(row.mutations, protected)
             positions = [m[2] for m in mutations]
+            low_identity = ismissing(row.identity) || isnan(row.identity) ||
+                           row.identity < min_identity
             reason = if !(row.status in usable_statuses)
                 "status:$(row.status)"
             elseif !_passes_pdb_quality(row.quality_category, row.resolution;
                 max_resolution = max_resolution, keep_no_resolution = keep_no_resolution,
                 keep_no_info = keep_no_info)
                 "low_quality"
-            elseif ismissing(row.identity) || isnan(row.identity) ||
-                   row.identity < min_identity
+            elseif low_identity &&
+                   !(orthologues && !ismissing(row.identity) && !isnan(row.identity))
                 "low_identity"
+            elseif low_identity
+                all_positions = [m[2] for m in _parse_mutations(row.mutations)]
+                !allunique(all_positions) ? "ambiguous_mutation" :
+                ismissing(row.resolved_positions) ? "no_resolved_position" :
+                "orthologue_candidate"
             elseif !allunique(positions)
                 "ambiguous_mutation"
             elseif ismissing(row.resolved_positions)
@@ -379,21 +394,64 @@ function build_aggregated_labels_table(
             push!(pdb_log,
                 (protein_disprot_id, protein_id, entry_id, String(row.PDB),
                     reason == "used", reason, missing))
-            reason == "used" && push!(get!(groups, details, DataFrameRow[]), row)
+            if reason == "used"
+                add_to_group!(entry_id,
+                    ismissing(details) ? ENTRY_STATE_CANONICAL : ENTRY_STATE_MUTATION,
+                    details, missing, row)
+            elseif reason == "orthologue_candidate"
+                push!(orthologue_candidates, (nrow(pdb_log), row))
+            end
         end
 
-        for details in sort!(collect(keys(groups)); by = d -> (
-            !ismissing(d), coalesce(d, "")))
-            kept = groups[details]
+        # Orthologues: PDB entries below the identity filter, identical to each
+        # other on their overlap (most observed residues first).
+        if !isempty(orthologue_candidates)
+            sort!(orthologue_candidates;
+                by = c -> (-length(_parse_residue_ranges(c[2].resolved_positions)),
+                    String(c[2].PDB)))
+            signatures = [_orthologue_signature(sequence,
+                              _parse_residue_ranges(row.resolved_positions);
+                              details = row.mutations, knows_insertions = false)
+                          for (_, row) in orthologue_candidates]
+            grouping = _group_orthologues(signatures; min_overlap = orthologue_min_overlap)
+            n_orthologues = 0
+            for (members, merged) in zip(grouping.groups, grouping.merged)
+                if !_covers_binding(merged, labels;
+                    min_residues = orthologue_min_binding_residues)
+                    for m in members
+                        pdb_log.reason[orthologue_candidates[m][1]] = "orthologue_no_binding_coverage"
+                    end
+                    continue
+                end
+                n_orthologues += 1
+                entry_id = _orthologue_entry_id(protein_id, n_orthologues)
+                details = _orthologue_details(sequence, merged)
+                observed = _orthologue_observed_positions(merged)
+                for m in members
+                    log_index, row = orthologue_candidates[m]
+                    pdb_log.used[log_index] = true
+                    pdb_log.reason[log_index] = "used"
+                    pdb_log.entry_id[log_index] = entry_id
+                    add_to_group!(entry_id, ENTRY_STATE_ORTHOLOGUE, details, observed, row)
+                end
+            end
+        end
+        for log_index in log_start:nrow(pdb_log)
+            pdb_log.reason[log_index] == "orthologue_candidate" &&
+                (pdb_log.reason[log_index] = "low_identity")
+        end
+
+        for entry_id in sort!(collect(keys(groups));
+            by = id -> (groups[id].state != ENTRY_STATE_CANONICAL, id))
+            group = groups[entry_id]
+            kept, details = group.rows, group.details
             mutated = Set(_mutated_positions(details))
             if remove_duplicates && length(kept) > 1
                 kept, duplicate_of = _remove_duplicate_pdbs(kept, labels; mutated = mutated)
                 for log_index in log_start:nrow(pdb_log)
                     kept_pdb = get(duplicate_of, pdb_log.PDB[log_index], nothing)
                     (kept_pdb === nothing || !pdb_log.used[log_index]) && continue
-                    isequal(pdb_log.entry_id[log_index],
-                        ismissing(details) ? protein_id :
-                        _mutation_entry_id(protein_id, details)) || continue
+                    isequal(pdb_log.entry_id[log_index], entry_id) || continue
                     pdb_log.used[log_index] = false
                     pdb_log.reason[log_index] = "duplicate"
                     pdb_log.duplicate_of[log_index] = kept_pdb
@@ -402,7 +460,8 @@ function build_aggregated_labels_table(
             aggregated = _protein_aggregated_labels_row(protein_disprot_id, protein_id,
                 labels, get(uniprot_by_protein, protein_id, Int[]), kept;
                 sequence = sequence, details = details,
-                pdb_binding_scope = pdb_binding_scope)
+                pdb_binding_scope = pdb_binding_scope, entry_id = entry_id,
+                state = group.state, observed_positions = group.observed)
             aggregated === nothing || push!(table, aggregated)
         end
     end
@@ -423,17 +482,15 @@ const _AGGREGATED_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
     _DATASET_ENTRY_COLUMN_DEFINITIONS...,
-    "sequence" => "sequence of the entry (UniProt sequence; with the mutations of `details` for a `mutation` entry)",
+    _OBSERVED_POSITIONS_COLUMN_DEFINITION,
+    _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION,
+    "sequence" => "sequence of the entry (UniProt sequence; with the variants of `details` for a `mutation` or `orthologue` entry)",
     "n_pdb" => "number of PDB entries used for the entry (filters passed, duplicates removed, at least one observed residue)",
     "pdb_ids" => "PDB entries used (`;`-separated)",
     "has_uniprot" => "`true` when the protein has UniProt binding sites on disordered residues",
     "disprot" => "DisProt residue labels (`0`/`1`/`2`)",
-    "uniprot" => "UniProt track: `2` in a binding site, `0` elsewhere, `NaN` if no UniProt annotation (and on mutated residues of a `mutation` entry)",
+    "uniprot" => "UniProt track: `2` in a binding site, `0` elsewhere, `NaN` if no UniProt annotation (and on mutated residues of a `mutation` or `orthologue` entry)",
     "pdb_N" => "number of used PDB entries where the residue is observed",
-    "Label_PDB" => "`0` ordered, `1 + p_pdb` on DisProt binding residues (all disordered residues with `--pdb_binding_scope disorder`), `1` on the other disordered residues; residues observed in at least one used PDB",
-    "Label_PDB_disorder" => "`0`/`1` DisProt disorder on residues observed in at least one used PDB",
-    "Label_PDB_binding" => "`p_pdb` on DisProt binding residues (all disordered residues with `--pdb_binding_scope disorder`) observed in at least one used PDB: fraction of the `pdb_N` used PDB entries where the residue contacts a heteromeric partner chain; `NaN` elsewhere",
-    "Label_Uniprot" => "`0` ordered, `1` disordered, `2` disordered in a UniProt binding site; `NaN` if no UniProt annotation",
-    "Label_Uniprot_disorder" => "`0`/`1` DisProt disorder; `NaN` if no UniProt annotation",
-    "Label_Uniprot_binding" => "`0`/`1` UniProt binding site on disordered residues; `NaN` if no UniProt annotation"
+    "Label_PDB_binding" => "`p_pdb` in `[0, 1]` on DisProt binding residues (all disordered residues with `--pdb_binding_scope disorder`) observed in at least one used PDB: fraction of the `pdb_N` used PDB entries where the residue contacts a heteromeric partner chain; `NaN` elsewhere",
+    "Label_Uniprot_binding" => "`0`/`1` UniProt binding site on DisProt disordered residues; `NaN` if no UniProt annotation (and on ordered residues)"
 ]

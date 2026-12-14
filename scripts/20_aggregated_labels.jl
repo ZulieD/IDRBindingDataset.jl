@@ -11,6 +11,7 @@ using Plots
 using IDRBindingDataset:
                          BINDING_REGION_FLANK,
                          PDB_CONTACT_MIN_MAPPING_IDENTITY,
+                         ORTHOLOGUE_MIN_OVERLAP,
                          PDB_LABEL_MAX_RESOLUTION,
                          _AGGREGATED_LABELS_COLUMN_DEFINITIONS,
                          _parse_label_vector,
@@ -35,8 +36,8 @@ const DEFAULT_OUTPUT_FILENAME = "aggregated_labels.csv.gz"
 const DEFAULT_PDB_LOG_FILENAME = "aggregated_labels_pdb_log.csv.gz"
 # Dataset entries (canonical + mutation) read by scripts 21 to 25.
 const DEFAULT_ENTRIES_FILENAME = "dataset_entries.csv.gz"
-# Continuous colour scale on [0, 2]: 0 grey, 1 gold, 2 red (white = not covered).
-const LABEL_COLORS = cgrad([:grey80, :gold, :red], [0.0, 0.5, 1.0])
+# Binding labels on [0, 1]: 0 grey, 1 red (white = not covered).
+const BINDING_COLORS = cgrad([:grey80, :red])
 
 """
     parse_command_line(args)
@@ -53,9 +54,14 @@ labels. One row per entry with at least one used PDB entry, keyed by
 (PDB entries identical to UniProt on the DisProt binding region ±
 `--binding_flank` residues) and one `mutation` entry per set of mutations seen
 there in PDB structures (`details`, e.g. `L27P;A30G`; `sequence` carrying the
-mutations). `dataset_entries.csv.gz` lists every dataset protein (canonical)
-plus the mutation entries, with their sequence: scripts 21 to 25 analyse each
-entry as a protein of its own.
+mutations). PDB entries below `--min_identity` that are identical to each
+other on every UniProt position they both observe give an `orthologue` entry
+(`<protein_id>_orthologue_<n>`, `details` = all their substitutions,
+`observed_positions`) when they observe at least
+`--orthologue_min_binding_residues` DisProt binding residues
+(`--no_orthologues` to discard them). `dataset_entries.csv.gz` lists every
+dataset protein (canonical) plus the mutation and orthologue entries, with
+their sequence: scripts 21 to 25 analyse each entry as a protein of its own.
 
 PDB entries are filtered here: status (`ok`, plus homo-oligomers with
 `--keep_pdb_without_partner`) and quality (`--max_resolution`,
@@ -106,6 +112,17 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "Do not use PDB entries whose PDB/UniProt sequence identity is below this value."
         arg_type = Float64
         default = PDB_CONTACT_MIN_MAPPING_IDENTITY
+        "--no_orthologues"
+        help = "Discard the PDB entries below --min_identity instead of grouping them into orthologue entries."
+        action = :store_true
+        "--orthologue_min_binding_residues"
+        help = "DisProt binding residues (label 2) an orthologue entry must observe."
+        arg_type = Int
+        default = 1
+        "--orthologue_min_overlap"
+        help = "UniProt positions two PDB entries must both observe to be compared as orthologues."
+        arg_type = Int
+        default = ORTHOLOGUE_MIN_OVERLAP
         "--pdb_binding_scope"
         help = "Residues where PDB contacts give a binding vote: `binding` (DisProt label 2) or `disorder` (DisProt labels 1 and 2)."
         arg_type = String
@@ -144,6 +161,9 @@ The script activates and instantiates `scripts/Project.toml` internally.
         binding_flank = parsed["binding_flank"],
         remove_duplicates = !parsed["keep_duplicates"],
         pdb_binding_scope = Symbol(parsed["pdb_binding_scope"]),
+        orthologues = !parsed["no_orthologues"],
+        orthologue_min_binding_residues = parsed["orthologue_min_binding_residues"],
+        orthologue_min_overlap = parsed["orthologue_min_overlap"],
         plot_dir = isempty(parsed["plot_dir"]) ? nothing : normpath(parsed["plot_dir"]),
         output_dir = normpath(parsed["output_dir"])
     )
@@ -152,21 +172,25 @@ end
 """
     plot_protein_labels(row, output_path)
 
-Draw the DisProt, UniProt (`Label_Uniprot`) and PDB (`Label_PDB`) tracks of one
-aggregated-labels row on a common `[0, 2]` scale (white = not covered).
+Draw the binding tracks of one aggregated-labels row on the `[0, 1]` scale
+(white = not covered): DisProt binding (`1` on binding residues, `0` on the
+other disordered residues), `Label_Uniprot_binding` and `Label_PDB_binding`.
 """
 function plot_protein_labels(row, output_path::AbstractString)
+    disprot = _parse_label_vector(row.disprot)
     tracks = [
-        "DisProt" => _parse_label_vector(row.disprot),
-        (row.has_uniprot ? "Label_Uniprot" : "Label_Uniprot (no annotation)") =>
-            _parse_label_vector(row.Label_Uniprot),
-        "Label_PDB ($(row.n_pdb) PDB)" => _parse_label_vector(row.Label_PDB)
+        "DisProt binding" => [d == 2 ? 1.0 : d == 1 ? 0.0 : NaN for d in disprot],
+        (row.has_uniprot ? "Label_Uniprot_binding" :
+         "Label_Uniprot_binding (no annotation)") =>
+            _parse_label_vector(row.Label_Uniprot_binding),
+        "Label_PDB_binding ($(row.n_pdb) PDB)" =>
+            _parse_label_vector(row.Label_PDB_binding)
     ]
     matrix = permutedims(reduce(hcat, last.(tracks)))
     n_tracks, n_positions = size(matrix)
     figure = heatmap(1:n_positions, 1:n_tracks, matrix;
-        c = LABEL_COLORS, clims = (0, 2), colorbar = true,
-        colorbar_title = "label (0 grey · 1 gold · 2 red)",
+        c = BINDING_COLORS, clims = (0, 1), colorbar = true,
+        colorbar_title = "binding (0 grey · 1 red)",
         yflip = true, yticks = (1:n_tracks, first.(tracks)), ytickfontsize = 8,
         xlabel = "UniProt position",
         title = "$(row.protein_disprot_id) / $(row.entry_id)   (white = not covered)",
@@ -205,7 +229,10 @@ function main()
         keep_pdb_without_partner = options.keep_pdb_without_partner,
         min_identity = options.min_identity, binding_flank = options.binding_flank,
         remove_duplicates = options.remove_duplicates,
-        pdb_binding_scope = options.pdb_binding_scope)
+        pdb_binding_scope = options.pdb_binding_scope,
+        orthologues = options.orthologues,
+        orthologue_min_binding_residues = options.orthologue_min_binding_residues,
+        orthologue_min_overlap = options.orthologue_min_overlap)
     table, pdb_log = result.table, result.pdb_log
 
     _write_csv_gz(table, output_path)
@@ -213,6 +240,7 @@ function main()
     entries = build_dataset_entries(dataset, table)
     _write_csv_gz(entries, entries_path)
     n_mutation_entries = count(==("mutation"), entries.state)
+    n_orthologue_entries = count(==("orthologue"), entries.state)
 
     if options.plot_dir !== nothing
         mkpath(options.plot_dir)
@@ -234,6 +262,7 @@ One row per entry with at least one used PDB entry: the `canonical` entry of a
 DisProt protein (PDB entries identical to UniProt on the DisProt binding region
 ± $(options.binding_flank) residues) and one `mutation` entry per set of
 mutations seen there in PDB structures (`details`; `sequence` carries them).
+$(options.orthologues ? "PDB entries below the identity filter that are identical to each other on every UniProt position they both observe give an `orthologue` entry (`<protein_id>_orthologue_<n>`; `details` = all their substitutions, `observed_positions`, `identity_to_canonical`) when they observe at least $(options.orthologue_min_binding_residues) DisProt binding residue(s)." : "PDB entries below the identity filter are discarded (no orthologue entries).")
 Each vector column
 has one value per residue of the UniProt sequence (`NaN` = not covered).
 PDB evidence counts, for each residue, the used PDB entries where it is
@@ -246,7 +275,7 @@ contacts table, the entry it goes to, whether it was used and why
 (`duplicate`: exactly the same contacts on DisProt binding residues as the kept
 PDB entry `duplicate_of`). `$(DEFAULT_ENTRIES_FILENAME)` is the dataset with
 one row per entry (all dataset proteins as `canonical`, plus the `mutation`
-entries with their mutated sequence), read by scripts 21 to 25.
+and `orthologue` entries with their sequence), read by scripts 21 to 25.
 """,
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "20_aggregated_labels.jl")),
         inputs = ["Dataset" => _relpath_from_repo(options.dataset_path),
@@ -255,9 +284,9 @@ entries with their mutated sequence), read by scripts 21 to 25.
             "PDB contacts" => _relpath_from_repo(options.pdb_contacts_path)],
         outputs = vcat(
             [
-                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(count(==("canonical"), table.state)) canonical, $(count(==("mutation"), table.state)) mutation)",
+                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(count(==("canonical"), table.state)) canonical, $(count(==("mutation"), table.state)) mutation, $(count(==("orthologue"), table.state)) orthologue)",
                 DEFAULT_PDB_LOG_FILENAME => "$(nrow(pdb_log)) protein/PDB pairs",
-                DEFAULT_ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_mutation_entries) mutation)"],
+                DEFAULT_ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_mutation_entries) mutation, $(n_orthologue_entries) orthologue)"],
             ["PDB pairs: $(row.reason)" => row.n for row in eachrow(reason_counts)]),
         parameters = ["Maximum resolution (Å, strict)" => options.max_resolution,
             "Use PDB without resolution" => options.keep_no_resolution,
@@ -267,6 +296,11 @@ entries with their mutated sequence), read by scripts 21 to 25.
             "Mutation entries from DisProt binding residues ± (residues)" =>
                 options.binding_flank,
             "Remove duplicate PDB entries" => options.remove_duplicates,
+            "Orthologue entries (PDB below the identity filter)" => options.orthologues,
+            "Orthologue: minimum DisProt binding residues observed" =>
+                options.orthologue_min_binding_residues,
+            "Orthologue: minimum common positions to compare two PDB entries" =>
+                options.orthologue_min_overlap,
             "PDB binding vote on" =>
                 options.pdb_binding_scope == :binding ?
                 "DisProt binding residues (label 2)" :
@@ -277,8 +311,8 @@ entries with their mutated sequence), read by scripts 21 to 25.
     for row in eachrow(reason_counts)
         println("  ", rpad(row.reason, 34), row.n)
     end
-    println("Aggregated labels written to $(output_path) (entries=$(nrow(table)): canonical=$(count(==("canonical"), table.state)), mutation=$(count(==("mutation"), table.state)); PDB pairs used=$(count(pdb_log.used))/$(nrow(pdb_log))).")
-    println("Dataset entries written to $(entries_path) (entries=$(nrow(entries)), mutation=$(n_mutation_entries)).")
+    println("Aggregated labels written to $(output_path) (entries=$(nrow(table)): canonical=$(count(==("canonical"), table.state)), mutation=$(count(==("mutation"), table.state)), orthologue=$(count(==("orthologue"), table.state)); PDB pairs used=$(count(pdb_log.used))/$(nrow(pdb_log))).")
+    println("Dataset entries written to $(entries_path) (entries=$(nrow(entries)), mutation=$(n_mutation_entries), orthologue=$(n_orthologue_entries)).")
     nothing
 end
 

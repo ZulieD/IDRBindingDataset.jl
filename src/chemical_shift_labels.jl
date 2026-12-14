@@ -12,6 +12,12 @@ using Statistics
 #    variant there, otherwise a `mutation` entry (`details`, e.g. `L37A`,
 #    `L40del`, `40_41insGG`) analysed on its own. Variants elsewhere are not
 #    used (mismatched residues dropped, inserted residues have no position).
+#    Lists below the identity filter are grouped when their entities are
+#    identical on every UniProt position they both cover; a group with at least
+#    one free list (bound lists optional) gives an `orthologue` entry
+#    (`identity_to_canonical` on its covered positions), joined with a PDB
+#    orthologue entry of 20_aggregated_labels.jl when identical to it on their
+#    overlap.
 # 2. Free state: disorder is called from secondary shifts Δδ(Cα) − Δδ(Cβ) and
 #    the amide 1H window (residues of IDRs have random-coil shifts).
 # 3. Bound state: each bound list is compared with the most similar comparable
@@ -19,7 +25,9 @@ using Statistics
 #    binding residues have a chemical-shift perturbation (CSP) above threshold
 #    or a peak that disappears, in runs of consecutive residues.
 # 4. Per residue: p_disorder = disordered calls / evaluable free lists,
-#    p_binding = binding calls / pairs where the residue is observed.
+#    p_binding = binding calls / pairs where the residue is observed, on
+#    NMR-disordered residues. Disorder and binding stay two separate labels
+#    in [0, 1] (no combined [0, 2] label).
 #
 # References:
 # - secondary shifts / CSI: Wishart, Sykes & Richards 1992, Biochemistry 31:1647
@@ -40,6 +48,13 @@ using Statistics
 Default settings of `build_chemical_shift_labels`:
 - `min_identity`, `max_indels` (`-1`: no limit), `min_aligned`: BMRB entity /
   UniProt alignment required
+- `orthologues`: lists below `min_identity` (other checks passed) make
+  `orthologue` entries when at least one free list is identical to them on
+  their overlap (bound lists are optional; see `_protein_chemical_shift_tables`);
+  `orthologue_min_binding_residues`: DisProt binding residues (label 2) the
+  orthologue must cover (`0`: no condition, free-only orthologues give disorder);
+  `orthologue_min_overlap`: UniProt positions two constructs must both cover
+  to be compared
 - `binding_flank`: variants (substitutions, indels) of the entity on DisProt
   binding residues extended by this many residues on each side define a
   `mutation` entry; mismatched residues elsewhere are not used
@@ -78,7 +93,9 @@ const CHEMICAL_SHIFT_DEFAULT_SETTINGS = (
     required_criteria = (:pH, :temperature, :ionic, :buffer, :solvent),
     strict_metadata = false, csp_k_sd = 1.5, csp_min = 0.05, min_class_n = 5,
     exclude_glycine_csp = false, use_lost_peaks = true, min_run_binding = 5,
-    binding_run_mode = :separate, min_common_residues = 5, p_disorder_threshold = 0.5)
+    binding_run_mode = :separate, min_common_residues = 5, p_disorder_threshold = 0.5,
+    orthologues = true, orthologue_min_binding_residues = 0,
+    orthologue_min_overlap = ORTHOLOGUE_MIN_OVERLAP)
 
 # Criteria that can decide whether a free/bound comparison is accepted.
 const CHEMICAL_SHIFT_CRITERIA = (:pH, :temperature, :ionic, :buffer, :solvent, :window)
@@ -664,9 +681,10 @@ Empty output tables (schemas) of `build_chemical_shift_labels`.
 function _empty_chemical_shift_tables()
     labels = DataFrame(protein_disprot_id = String[], protein_id = String[],
         entry_id = String[], state = String[], details = Union{Missing, String}[],
-        n_free_lists = Int[], n_pairs = Int[], free_lists = String[],
-        pairs = Union{Missing, String}[], disprot = String[], cs_n_free = String[],
-        cs_n_pairs = String[], Label_chemical_shift = String[],
+        observed_positions = Union{Missing, String}[],
+        identity_to_canonical = Union{Missing, Float64}[], n_free_lists = Int[],
+        n_pairs = Int[], free_lists = String[], pairs = Union{Missing, String}[],
+        disprot = String[], cs_n_free = String[], cs_n_pairs = String[],
         Label_chemical_shift_disorder = String[], Label_chemical_shift_binding = String[])
     lists = DataFrame(protein_disprot_id = String[], protein_id = String[],
         entry_id = Union{Missing, String}[], bmrb_id = String[], shift_list_id = Union{
@@ -715,6 +733,10 @@ function _shift_list_experiment(row, json, protein_sequence::AbstractString, set
     variants = _alignment_variants(entity.sequence, protein_sequence, alignment.mapping,
         protected)
     details = _format_variants(variants)
+    # Residues of the construct on the UniProt numbering (orthologue tests).
+    signature = _orthologue_signature(protein_sequence, values(alignment.mapping);
+        details = _format_variants(_alignment_variants(entity.sequence, protein_sequence,
+            alignment.mapping, trues(length(protein_sequence)))))
     substitutions = Dict(v.position => only(v.observed)
     for v in variants if v.kind == :substitution)
     shift_list = findfirst(
@@ -738,7 +760,8 @@ function _shift_list_experiment(row, json, protein_sequence::AbstractString, set
     metadata = _bmrb_shift_list_metadata(shift_list,
         _bmrb_entry_metadata(saveframes, entities))
     experiment = (bmrb_id = string(row.bmrb_id), shift_list_id = string(row.shift_list_id),
-        state = String(row.state), details = details, residues = residues,
+        state = String(row.state), details = details, signature = signature,
+        residues = residues,
         pH = condition.pH,
         temperature_K = condition.temperature_K,
         ionic_strength_mM = condition.ionic_strength_mM, fields_MHz = metadata.fields_MHz,
@@ -748,17 +771,18 @@ function _shift_list_experiment(row, json, protein_sequence::AbstractString, set
 end
 
 """
-    _mapping_rejection_reason(row, settings)
+    _mapping_rejection_reason(row, settings; check_identity = true)
 
 Reason why a BMRB mapping row cannot be used before reading its shifts, or
-`nothing` when it can.
+`nothing` when it can (`check_identity = false`: every check but the entity
+identity, for the orthologue candidates).
 """
-function _mapping_rejection_reason(row, settings)
+function _mapping_rejection_reason(row, settings; check_identity::Bool = true)
     coalesce(row.status, "") == "ok" || return "status:$(coalesce(row.status, "missing"))"
     state = coalesce(row.state, "")
     state == "homo_oligomer" && return "homo_oligomer"
     state in ("free", "bound") || return "state:$(state)"
-    coalesce(row.entity_identity, 0.0) < settings.min_identity &&
+    check_identity && coalesce(row.entity_identity, 0.0) < settings.min_identity &&
         return "low_entity_identity"
     coalesce(row.entity_n_aligned, 0) < settings.min_aligned &&
         return "few_aligned_residues"
@@ -770,7 +794,8 @@ end
 
 """
     _protein_chemical_shift_tables(protein_disprot_id, protein_id, sequence,
-        residue_labels, mapping_rows, entry_json, settings)
+        residue_labels, mapping_rows, entry_json, settings;
+        orthologue_entries = [])
 
 Labels, shift-list log and free/bound comparisons of one protein (`sequence`:
 UniProt sequence). Every usable shift list goes to the entry given by its
@@ -778,11 +803,26 @@ variants on the DisProt binding region ± flank (`canonical`, or a `mutation`
 entry `<protein_id>_<variants>`); free and bound lists are only paired within
 an entry, and each entry with a usable free list gets one labels row.
 `entry_json` returns the parsed BMRB entry for an entry ID.
+
+Orthologues (`settings.orthologues`): lists below `settings.min_identity` that
+pass the other checks are read with all their variants and grouped when their
+entities are identical on every UniProt position they both cover (at least
+`settings.orthologue_min_overlap` of them; `_group_orthologues`, most covered
+residues first; no variant accepted between them). A group needs at least one
+free list (otherwise `orthologue_no_free_state`; a free-only group gives the
+disorder labels, a bound list a free/bound pair) and at least
+`settings.orthologue_min_binding_residues` covered DisProt binding residues
+(otherwise `orthologue_no_binding_coverage`). It joins the first entry of
+`orthologue_entries` (`(entry_id, signature)` of the PDB orthologues of
+20_aggregated_labels.jl, and the orthologues found here) identical to it on
+their overlap, whose variants and covered positions grow with the group;
+otherwise it starts `<protein_id>_orthologue_<n>`. Unused low-identity lists
+keep `low_entity_identity` when no group could be formed.
 """
 function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         protein_id::AbstractString, sequence::AbstractString,
         residue_labels::AbstractVector{<:Integer}, mapping_rows::AbstractDataFrame,
-        entry_json::Function, settings)
+        entry_json::Function, settings; orthologue_entries = [])
     tables = _empty_chemical_shift_tables()
     log_list(row, entry_id, used, reason; n_residues = missing, method = missing,
         n_disordered = missing, n_binding = missing) = push!(tables.lists,
@@ -794,8 +834,22 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
 
     protected = _binding_region_mask(residue_labels; flank = settings.binding_flank)
     by_entry = Dict{Union{Missing, String}, Vector{NamedTuple}}()
+    candidates = NamedTuple[]       # orthologue candidates (low entity identity)
+    use_orthologues = get(settings, :orthologues, false)
     for row in eachrow(mapping_rows)
         reason = _mapping_rejection_reason(row, settings)
+        if reason == "low_entity_identity" && use_orthologues &&
+           _mapping_rejection_reason(row, settings; check_identity = false) === nothing
+            experiment, read_reason = _shift_list_experiment(row,
+                entry_json(string(row.bmrb_id)), sequence, settings;
+                protected = trues(length(sequence)))
+            if experiment === nothing
+                log_list(row, missing, false, read_reason)
+            else
+                push!(candidates, (row = row, experiment = experiment))
+            end
+            continue
+        end
         if reason !== nothing
             log_list(row, missing, false, reason)
             continue
@@ -814,13 +868,61 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         !ismissing(d), coalesce(d, "")))
         entry = ismissing(details) ?
                 (entry_id = String(protein_id), state = ENTRY_STATE_CANONICAL,
-            details = missing) :
+            details = missing, observed_positions = missing) :
                 (entry_id = _mutation_entry_id(protein_id, details),
-            state = ENTRY_STATE_MUTATION, details = details)
+            state = ENTRY_STATE_MUTATION, details = details, observed_positions = missing)
         _entry_chemical_shift_tables!(tables,
             (String(protein_disprot_id), String(protein_id)), entry,
             _apply_substitutions(sequence, details), residue_labels, by_entry[details],
             settings, log_list)
+    end
+    isempty(candidates) && return tables
+
+    # Orthologues: low-identity lists identical to each other on their overlap.
+    sort!(candidates;
+        by = c -> (-length(c.experiment.signature.residues), string(c.row.bmrb_id),
+            string(c.row.shift_list_id)))
+    min_overlap = get(settings, :orthologue_min_overlap, ORTHOLOGUE_MIN_OVERLAP)
+    grouping = _group_orthologues([c.experiment.signature for c in candidates];
+        min_overlap)
+    entries = [(entry_id = String(e.entry_id), signature = e.signature)
+               for e in orthologue_entries]
+    n_known = length(entries)
+    for (members, merged) in zip(grouping.groups, grouping.merged)
+        items = candidates[members]
+        states = Set(item.experiment.state for item in items)
+        reason = !("free" in states) ? "orthologue_no_free_state" :
+                 !_covers_binding(merged, residue_labels;
+            min_residues = get(settings, :orthologue_min_binding_residues, 0)) ?
+                 "orthologue_no_binding_coverage" : nothing
+        if reason !== nothing
+            foreach(item -> log_list(item.row, missing, false, reason), items)
+            continue
+        end
+        index = findfirst(e -> _orthologue_compatible(e.signature, merged; min_overlap),
+            entries)
+        if index === nothing
+            existing = [something(tryparse(Int, last(split(e.entry_id, "_"))), 0)
+                        for e in entries]
+            push!(entries,
+                (
+                    entry_id = _orthologue_entry_id(protein_id,
+                        maximum(existing; init = 0) + 1),
+                    signature = merged))
+            index = length(entries)
+        else
+            entries[index] = (entry_id = entries[index].entry_id,
+                signature = _orthologue_merge(entries[index].signature, merged))
+        end
+        signature = entries[index].signature
+        details = _orthologue_details(sequence, signature)
+        entry = (entry_id = entries[index].entry_id, state = ENTRY_STATE_ORTHOLOGUE,
+            details = details,
+            observed_positions = _orthologue_observed_positions(signature))
+        _entry_chemical_shift_tables!(tables,
+            (String(protein_disprot_id), String(protein_id)), entry,
+            _apply_substitutions(sequence, details), residue_labels, items, settings,
+            log_list)
     end
     tables
 end
@@ -935,19 +1037,17 @@ function _entry_chemical_shift_tables!(tables, ids, entry, sequence::AbstractStr
     disordered = [!isnan(p) && p >= settings.p_disorder_threshold for p in p_disorder]
     label_binding = [disordered[p] && n_pairs[p] > 0 ? p_binding[p] : NaN
                      for p in 1:n_positions]
-    label = [n_free[p] == 0 ? NaN :
-             disordered[p] ? 1.0 + (isnan(label_binding[p]) ? 0.0 : label_binding[p]) : 0.0
-             for p in 1:n_positions]
-
     list_name(e) = "$(e.bmrb_id):$(e.shift_list_id)"
     push!(tables.labels,
-        (ids..., entry.state, entry.details, length(free_used), length(cs_pairs),
+        (ids..., entry.state, entry.details, entry.observed_positions,
+            _orthologue_identity(entry.details, entry.observed_positions), length(free_used),
+            length(cs_pairs),
             join([list_name(item.experiment) for item in free_used], ";"),
             isempty(cs_pairs) ? missing :
             join(["$(list_name(p.free))>$(list_name(p.bound))" for p in cs_pairs], ";"),
             _format_label_vector(Float64.(residue_labels)),
             _format_label_vector(Float64.(n_free)), _format_label_vector(Float64.(n_pairs)),
-            _format_label_vector(label), _format_label_vector(p_disorder),
+            _format_label_vector(p_disorder),
             _format_label_vector(label_binding)))
     tables
 end
@@ -962,16 +1062,21 @@ Build chemical-shift residue labels for the dataset proteins of `bmrb_mapping`
 `cache_dir` (downloaded when missing). Only the canonical rows of `dataset`
 (and of `bmrb_mapping`) are read: each shift list goes to the entry given by
 its variants on the DisProt binding region ± flank (`canonical` or `mutation`,
-see `_protein_chemical_shift_tables`).
+see `_protein_chemical_shift_tables`). The `orthologue` rows of `dataset`
+(PDB orthologues, with `observed_positions`) can be joined by the BMRB
+orthologues identical to them on their overlap; the `labels` row of such an
+entry carries the merged variants (`details`, `observed_positions`).
 
 Returns `(labels, lists, comparisons, failed_proteins)`:
 - `labels`: one row per entry (`entry_id`, `state`, `details`) with at least
   one usable free list;
   vectors have one value per UniProt residue (`NaN` = no NMR data):
-  - `Label_chemical_shift`: `0` ordered, `1 + p_binding` disordered
-    (`p_disorder ≥ p_disorder_threshold`; `1` when no pair covers the residue)
-  - `Label_chemical_shift_disorder`: `p_disorder`, fraction of free lists calling the residue disordered
-  - `Label_chemical_shift_binding`: `p_binding` on disordered residues covered by a pair
+  - `Label_chemical_shift_disorder`: `p_disorder` in `[0, 1]`, fraction of free
+    lists calling the residue disordered
+  - `Label_chemical_shift_binding`: `p_binding` in `[0, 1]`, fraction of pairs
+    calling the residue binding, on NMR-disordered residues
+    (`p_disorder ≥ p_disorder_threshold`) covered by a pair
+  disorder and binding are kept apart (no combined `[0, 2]` label)
 - `lists`: every BMRB shift list of the protein, with its entry (`entry_id`,
   empty when rejected before reading the shifts), `used` and `reason`
 - `comparisons`: every bound × usable free list comparison, with each criterion
@@ -1004,6 +1109,19 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
         _entry_state(r) == ENTRY_STATE_CANONICAL || continue
         proteins[String(r.protein_id)] = r
     end
+    # Orthologue entries already found (PDB, 20_aggregated_labels.jl): the BMRB
+    # orthologues identical to them on their overlap join them.
+    orthologues = Dict{String, Vector{NamedTuple}}()
+    for r in eachrow(dataset)
+        _entry_state(r) == ENTRY_STATE_ORTHOLOGUE || continue
+        canonical = get(proteins, String(r.protein_id), nothing)
+        (canonical === nothing || !_has_value(r, :observed_positions)) && continue
+        push!(get!(orthologues, String(r.protein_id), NamedTuple[]),
+            (entry_id = _entry_id(r),
+                signature = _orthologue_signature(uppercase(string(canonical.sequence)),
+                    _parse_residue_ranges(string(r.observed_positions));
+                    details = _entry_details(r), knows_insertions = false)))
+    end
     tables = _empty_chemical_shift_tables()
     failed = String[]
     entry_cache = Dict{String, Any}()
@@ -1028,7 +1146,7 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
             protein = _protein_chemical_shift_tables(String(row.protein_disprot_id),
                 protein_id, uppercase(string(row.sequence)),
                 _decode_residue_labels(string(row.residue_labels)), rows, entry_json,
-                settings)
+                settings; orthologue_entries = get(orthologues, protein_id, NamedTuple[]))
             for name in keys(tables)
                 append!(tables[name], protein[name])
             end
@@ -1056,6 +1174,8 @@ const _CHEMICAL_SHIFT_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
     _DATASET_ENTRY_COLUMN_DEFINITIONS...,
+    _OBSERVED_POSITIONS_COLUMN_DEFINITION,
+    _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION,
     "n_free_lists" => "free-state shift lists used for disorder",
     "n_pairs" => "free/bound pairs used for binding",
     "free_lists" => "free lists used (`bmrb_id:shift_list_id`, `;`-separated)",
@@ -1063,7 +1183,6 @@ const _CHEMICAL_SHIFT_LABELS_COLUMN_DEFINITIONS = [
     "disprot" => "DisProt residue labels (`0`/`1`/`2`), for comparison",
     "cs_n_free" => "free lists where the residue disorder could be evaluated",
     "cs_n_pairs" => "pairs where the residue is observed (CSP or lost peak)",
-    "Label_chemical_shift" => "`0` ordered, `1 + p_binding` disordered (`p_disorder ≥ p_disorder_threshold`; `1` when no pair covers the residue); `NaN` without NMR data",
-    "Label_chemical_shift_disorder" => "`p_disorder`: fraction of free lists calling the residue disordered (secondary shifts and amide 1H window)",
-    "Label_chemical_shift_binding" => "`p_binding`: fraction of pairs calling the residue binding (CSP or lost peak runs), on NMR-disordered residues covered by a pair; `NaN` otherwise"
+    "Label_chemical_shift_disorder" => "`p_disorder` in `[0, 1]`: fraction of free lists calling the residue disordered (secondary shifts and amide 1H window)",
+    "Label_chemical_shift_binding" => "`p_binding` in `[0, 1]`: fraction of pairs calling the residue binding (CSP or lost peak runs), on NMR-disordered residues covered by a pair; `NaN` otherwise"
 ]

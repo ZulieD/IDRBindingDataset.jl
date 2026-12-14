@@ -20,9 +20,12 @@ using DataFrames
 #     free/bound pairs calling the residue binding; NMR disordered residues),
 #   - SLiM: `Label_SLiM` of script 23 (1 inside a true-positive ELM instance,
 #     0 on the other DisProt disordered residues).
-# Final label = d + b in [0, 2]: 0 ordered, 1 disordered, 2 disordered binding.
-# Residues ordered for every disorder source (d = 0) get 0 and no binding value.
-# One row per dataset entry (canonical protein or mutation entry of
+# Disorder and binding are aggregated and kept apart, two labels in [0, 1]
+# (no combined [0, 2] label): a source calling a residue ordered (NMR) lowers
+# d only, never b. Only DisProt and NMR vote on disorder (PDB, UniProt and SLiM
+# give binding only). Residues ordered for every disorder source (d = 0) get no
+# binding value.
+# One row per dataset entry (canonical protein, mutation or orthologue entry of
 # 20_aggregated_labels.jl / 22_chemical_shift_labels.jl): PDB, chemical-shift
 # and SLiM vectors are read for
 # the entry (`entry_id`); UniProt sites (annotated on the UniProt sequence) give
@@ -44,11 +47,11 @@ Combine DisProt `residue_labels` (`0`/`1`/`2`) with the binding vectors of the
 other sources and the NMR disorder vector (`NaN` = residue not covered by that
 source; `nothing` = source absent for this protein).
 
-Returns `(label, disorder, binding, n_sources)`:
+Returns `(disorder, binding, n_sources)`, disorder and binding computed
+separately:
 - `disorder`: `d`, mean of the DisProt (`0`/`1`) and NMR disorder votes, in `[0, 1]`,
-- `binding`: `b = x / n`, mean binding vote of the covering sources on residues
-  with `d > 0`, `NaN` where `d = 0`,
-- `label`: `d + b` in `[0, 2]` (`0` where `d = 0`),
+- `binding`: `b = x / n` in `[0, 1]`, mean binding vote of the covering sources
+  on residues with `d > 0`, `NaN` where `d = 0`,
 - `n_sources`: number of binding sources covering each residue with `d > 0` (`0` elsewhere).
 """
 function _final_residue_labels(
@@ -63,7 +66,7 @@ function _final_residue_labels(
             "Source vector has $(length(vector)) values for a sequence of $(n_positions) residues."))
     end
 
-    label, disorder = zeros(n_positions), zeros(n_positions)
+    disorder = zeros(n_positions)
     binding_rate = fill(NaN, n_positions)
     n_sources = zeros(Int, n_positions)
     for position in 1:n_positions
@@ -88,12 +91,10 @@ function _final_residue_labels(
             n += 1
             x += clamp(Float64(value), 0.0, 1.0)
         end
-        b = x / n
-        binding_rate[position] = b
-        label[position] = d + b
+        binding_rate[position] = x / n
         n_sources[position] = n
     end
-    (label = label, disorder = disorder, binding = binding_rate, n_sources = n_sources)
+    (disorder = disorder, binding = binding_rate, n_sources = n_sources)
 end
 
 """
@@ -149,9 +150,10 @@ instance and `0` on the other disordered residues); each source covering the
 residue weighs the same (`1/5` when all five do).
 
 Returns `(table, sources)`:
-- `table`: `protein_disprot_id`, `protein_id`, `Label_aggregate_all` (`d + b`
-  in `[0, 2]`), `Label_aggregate_all_disorder` (`d` in `[0, 1]`),
-  `Label_aggregate_all_binding` (`b` in `[0, 1]`, `NaN` where `d = 0`),
+- `table`: `protein_disprot_id`, `protein_id`, entry columns,
+  `Label_aggregate_all_disorder` (`d` in `[0, 1]`) and
+  `Label_aggregate_all_binding` (`b` in `[0, 1]`, `NaN` where `d = 0`), two
+  separate labels (no combined `[0, 2]` label),
 - `sources`: one row per protein with the sources available (`;`-separated),
   the number of residues with `d > 0`, with `0 < d < 1`, disordered for NMR
   only, and covered by 1 to 5 binding sources.
@@ -180,8 +182,7 @@ function build_final_labels_table(
 
     table = DataFrame(protein_disprot_id = String[], protein_id = String[],
         entry_id = String[], state = String[], details = Union{Missing, String}[],
-        Label_aggregate_all = String[], Label_aggregate_all_disorder = String[],
-        Label_aggregate_all_binding = String[])
+        Label_aggregate_all_disorder = String[], Label_aggregate_all_binding = String[])
     sources = DataFrame(protein_disprot_id = String[], protein_id = String[],
         entry_id = String[], state = String[], details = Union{Missing, String}[],
         sources = String[], n_disordered = Int[], n_partial_disorder = Int[],
@@ -225,7 +226,7 @@ function build_final_labels_table(
 
         push!(table,
             (String(row.protein_disprot_id), protein_id, entry...,
-                _format_label_vector(labels.label), _format_label_vector(labels.disorder),
+                _format_label_vector(labels.disorder),
                 _format_label_vector(labels.binding)))
         push!(sources,
             (String(row.protein_disprot_id), protein_id, entry..., join(available, ";"),
@@ -252,9 +253,8 @@ const _FINAL_LABELS_COLUMN_DEFINITIONS = [
     "protein_disprot_id" => "DisProt identifier of the dataset protein (key shared with the other derived CSVs)",
     "protein_id" => "UniProt accession of the dataset protein",
     _DATASET_ENTRY_COLUMN_DEFINITIONS...,
-    "Label_aggregate_all" => "`Label_aggregate_all_disorder + Label_aggregate_all_binding` in `[0, 2]`: `0` ordered, `1` disordered, `2` disordered binding (all sources agree); `0` where no source calls the residue disordered",
     "Label_aggregate_all_disorder" => "`d` in `[0, 1]`: mean disorder vote of DisProt (`0`/`1`) and NMR (`Label_chemical_shift_disorder`, when evaluable); e.g. `0.5` when DisProt calls the residue disordered and NMR ordered",
-    "Label_aggregate_all_binding" => "`b` in `[0, 1]` on residues with `d > 0`: mean binding vote of the covering sources (DisProt `0`/`1`, UniProt `1` inside its binding sites only (not counted elsewhere), `Label_PDB_binding`, `Label_chemical_shift_binding`, `Label_SLiM`); `NaN` where `d = 0`"
+    "Label_aggregate_all_binding" => "`b` in `[0, 1]` on residues with `d > 0`, aggregated separately from `d` (an NMR ordered call lowers `d`, not `b`): mean binding vote of the covering sources (DisProt `0`/`1`, UniProt `1` inside its binding sites only (not counted elsewhere), `Label_PDB_binding`, `Label_chemical_shift_binding`, `Label_SLiM`); `NaN` where `d = 0`"
 ]
 
 """

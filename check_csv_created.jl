@@ -13,9 +13,13 @@ import Pkg; Pkg.activate("scripts"); Pkg.instantiate()
 # entries, BMRB mapping, chemical shift labels, SLiMs, final labels), count rows
 # per category (quality_category, status, reason, state, used), count missing
 # values, summarise free / bound NMR shift lists (kept, compared, rejected and
-# why) and the canonical / mutation entries (proteins with mutations, entries
+# why), the canonical / mutation entries (proteins with mutations, entries
 # per protein, variants, origin PDB / NMR, residue-level comparison of a few
-# mutants with their canonical entry).
+# mutants with their canonical entry) and the orthologue entries (constructs
+# below the identity filter, identical on their overlap: variants, covered
+# positions, identity to the canonical sequence, origin PDB / NMR, filtered
+# candidates and why, examples), and checks that every Label_* column is a
+# separate disorder or binding label in [0, 1].
 #
 # The rows shown are the first rows WITHOUT missing value, so that every column
 # is filled; when a table has fewer complete rows, the rows with the fewest
@@ -189,6 +193,13 @@ function is_mutation(row)
     coalesce(row.entry_id, row.protein_id) != row.protein_id
 end
 
+"Kind of the entry of a log row: canonical, mutation or orthologue (from `entry_id`)."
+function entry_kind(row)
+    id = coalesce(row.entry_id, "")
+    id == row.protein_id ? "canonical" :
+    occursin("_orthologue_", id) ? "orthologue" : "mutation"
+end
+
 "Number of mutation entries per protein, as a sorted `protein => n` vector."
 function mutation_entries_per_protein(entries)
     mutants = entries[coalesce.(entries.state, "") .== "mutation", :]
@@ -245,7 +256,8 @@ function show_mutation_example(entry, canonical, tables)
              for v in variants if v.kind == :insertion], ", ") :
         "")
     tracks = [
-        ("final", tables.final, "Label_aggregate_all"),
+        ("disorder", tables.final, "Label_aggregate_all_disorder"),
+        ("NMR dis", tables.chemical_shift, "Label_chemical_shift_disorder"),
         ("binding", tables.final, "Label_aggregate_all_binding"),
         ("PDB bind", tables.aggregated, "Label_PDB_binding"),
         ("NMR bind", tables.chemical_shift, "Label_chemical_shift_binding"),
@@ -353,8 +365,7 @@ function show_mutation_summary()
     # PDB entries used per entry type.
     pdb_log = read_text_csv(PDB_LOG_PATH)
     if pdb_log !== nothing && "entry_id" in names(pdb_log)
-        kind(row) = ismissing(row.entry_id) ? "no entry (filtered)" :
-                    row.entry_id == row.protein_id ? "canonical" : "mutation"
+        kind(row) = ismissing(row.entry_id) ? "no entry (filtered)" : entry_kind(row)
         pdb_log.entry_kind = [kind(row) for row in eachrow(pdb_log)]
         println("\nPDB log: reason per entry type")
         counts = sort!(combine(groupby(pdb_log, [:entry_kind, :reason]), nrow => :n),
@@ -362,7 +373,7 @@ function show_mutation_summary()
         print_counts(["$(r.entry_kind): $(r.reason)" => r.n for r in eachrow(counts)],
             nrow(pdb_log))
         if aggregated !== nothing && "state" in names(aggregated)
-            for state in ("canonical", "mutation")
+            for state in ("canonical", "mutation", "orthologue")
                 n_pdb = parse.(Int, aggregated.n_pdb[coalesce.(aggregated.state, "") .== state])
                 isempty(n_pdb) && continue
                 println("PDB entries used per ", state, " entry: mean ",
@@ -378,13 +389,13 @@ function show_mutation_summary()
         println("\nNMR shift lists used, per entry type:")
         print_counts(
             ["$(kind) $(state)" => count(
-                 r -> coalesce(r.state, "") == state &&
-                      (coalesce(r.entry_id, "") == r.protein_id) == (kind == "canonical"),
+                 r -> coalesce(r.state, "") == state && entry_kind(r) == kind,
                  eachrow(used))
-             for kind in ("canonical", "mutation") for state in ("free", "bound")],
+             for kind in ("canonical", "mutation", "orthologue")
+             for state in ("free", "bound")],
             nrow(used))
         if chemical_shift !== nothing && "state" in names(chemical_shift)
-            for state in ("canonical", "mutation")
+            for state in ("canonical", "mutation", "orthologue")
                 rows = chemical_shift[coalesce.(chemical_shift.state, "") .== state, :]
                 println("Chemical shift labels, ", state, " entries: ", nrow(rows),
                     " (with a free/bound pair: ",
@@ -421,6 +432,194 @@ function show_mutation_summary()
     end
 end
 
+"Covered UniProt positions of an `observed_positions` value (`\"5-74;80-90\"`)."
+function observed_set(value)
+    ismissing(value) && return Int[]
+    positions = Int[]
+    for part in split(value, ";")
+        bounds = parse.(Int, split(strip(part), "-"))
+        append!(positions, first(bounds):last(bounds))
+    end
+    positions
+end
+
+"Summary of the orthologue entries along the pipeline."
+function show_orthologue_summary()
+    println("\n", "="^80, "\nOrthologue entries\n", "="^80)
+    path = findfirst(isfile, ENTRIES_PATHS)
+    if path === nothing
+        println("Dataset entries not found: ", join(ENTRIES_PATHS, ", "))
+        return
+    end
+    entries = read_text_csv(ENTRIES_PATHS[path])
+    if !("observed_positions" in names(entries))
+        println("No observed_positions column: dataset entries made before orthologues.")
+        return
+    end
+    orthologues = entries[coalesce.(entries.state, "") .== "orthologue", :]
+    canonical = entries[coalesce.(entries.state, "") .== "canonical", :]
+    n_proteins = length(unique(canonical.protein_id))
+    println("Orthologue entries: ", nrow(orthologues), " / ", nrow(entries), " entries")
+
+    if nrow(orthologues) > 0
+        per_protein = combine(groupby(orthologues, [:protein_disprot_id, :protein_id]),
+            nrow => :n)
+        println("Proteins with at least one orthologue entry: ", nrow(per_protein), " / ",
+            n_proteins, " (",
+            round(100 * nrow(per_protein) / max(n_proteins, 1); digits = 1), " %)")
+        print_distribution(per_protein.n, nrow(per_protein); last = 3,
+            unit = " orthologue entries")
+
+        # Variants (substitutions vs UniProt) and covered positions.
+        variants = [_parse_variants(coalesce(d, "")) for d in orthologues.details]
+        n_variants = length.(variants)
+        observed = [observed_set(o) for o in orthologues.observed_positions]
+        n_observed = length.(observed)
+        # Identity to the canonical sequence on the covered positions: the
+        # `identity_to_canonical` column (recomputed for older files).
+        identity = "identity_to_canonical" in names(orthologues) ?
+                   [parse(Float64, x) for x in orthologues.identity_to_canonical] :
+                   [(o - v) / max(o, 1) for (o, v) in zip(n_observed, n_variants)]
+        println("\nSubstitutions per orthologue entry: mean ",
+            round(mean(n_variants); digits = 2), ", median ", median(n_variants),
+            ", max ", maximum(n_variants))
+        println("Covered UniProt positions per entry: mean ",
+            round(mean(n_observed); digits = 1), ", median ", median(n_observed))
+        println("Identity to UniProt on the covered positions: mean ",
+            round(mean(identity); digits = 3), ", min ",
+            round(minimum(identity); digits = 3))
+        print_counts(
+            [
+                "identity >= 0.95 (low identity from the rest of the construct)" =>
+                    count(>=(0.95), identity),
+                "0.80 <= identity < 0.95" => count(i -> 0.80 <= i < 0.95, identity),
+                "0.50 <= identity < 0.80" => count(i -> 0.50 <= i < 0.80, identity),
+                "identity < 0.50" => count(<(0.50), identity)],
+            nrow(orthologues))
+        coverage = Float64[]
+        n_binding_covered = Int[]
+        on_binding = 0
+        for (row, positions, vs) in zip(eachrow(orthologues), observed, variants)
+            labels = row.residue_labels
+            binding = [p for p in eachindex(labels) if labels[p] == '2']
+            covered = count(in(Set(positions)), binding)
+            push!(n_binding_covered, covered)
+            push!(coverage, isempty(binding) ? NaN : covered / length(binding))
+            on_binding += count(
+                v -> 1 <= v.position <= length(labels) &&
+                     labels[v.position] == '2', vs)
+        end
+        println("DisProt binding residues (label 2) covered per entry: mean ",
+            round(mean(n_binding_covered); digits = 1), "; fraction of the binding",
+            " residues of the protein: mean ",
+            round(mean(filter(!isnan, coverage)); digits = 2))
+        println("Substitutions on a DisProt binding residue: ", on_binding, " / ",
+            sum(n_variants))
+    end
+
+    # Origin: script 20 (PDB) / script 22 (NMR).
+    aggregated = read_text_csv(AGGREGATED_PATH)
+    chemical_shift = read_text_csv(CS_LABELS_PATH)
+    ortho_ids(t) = t === nothing || !("state" in names(t)) ? Set{String}() :
+                   Set(String.(t.entry_id[coalesce.(t.state, "") .== "orthologue"]))
+    pdb_ids, nmr_ids = ortho_ids(aggregated), ortho_ids(chemical_shift)
+    println("\nOrigin of the orthologue entries:")
+    print_counts(
+        [
+            "PDB only (script 20)" => length(setdiff(pdb_ids, nmr_ids)),
+            "NMR only (script 22)" => length(setdiff(nmr_ids, pdb_ids)),
+            "PDB and NMR (identical on the overlap)" =>
+                length(intersect(pdb_ids, nmr_ids))],
+        length(union(pdb_ids, nmr_ids)))
+
+    # Identity to the canonical sequence, per entry (lowest first).
+    if nrow(orthologues) > 0
+        origin(id) = id in pdb_ids ? (id in nmr_ids ? "PDB+NMR" : "PDB") :
+                     id in nmr_ids ? "NMR" : "?"
+        table = DataFrame(protein_disprot_id = orthologues.protein_disprot_id,
+            entry_id = orthologues.entry_id,
+            origin = [origin(String(id)) for id in orthologues.entry_id],
+            n_covered = n_observed, n_variants = n_variants,
+            identity_pct = round.(100 .* identity; digits = 1))
+        println("
+Identity to the canonical sequence per origin (%):")
+        for group in groupby(table, :origin; sort = true)
+            println("  ", rpad(first(group.origin), 10), lpad(nrow(group), 5),
+                " entries: mean ", round(mean(group.identity_pct); digits = 1),
+                ", median ", median(group.identity_pct),
+                ", min ", minimum(group.identity_pct))
+        end
+        sort!(table, [:identity_pct, :entry_id])
+        println("Orthologue entries with the lowest identity (identity_to_canonical",
+            " column of the dataset entries; all entries in the CSV):")
+        show(stdout, first(table, 2N_ROWS); allrows = true, summary = false,
+            eltypes = false)
+        println()
+    end
+
+    # Candidates below the identity filter and what became of them.
+    pdb_log = read_text_csv(PDB_LOG_PATH)
+    if pdb_log !== nothing && "entry_id" in names(pdb_log)
+        rows = pdb_log[
+            [coalesce(r.entry_id, "") != "" && entry_kind(r) == "orthologue" ||
+                 occursin(r"orthologue|low_identity", coalesce(r.reason, ""))
+             for r in eachrow(pdb_log)], :]
+        println("\nPDB log (orthologue entries and low-identity candidates):")
+        counts = sort!(combine(groupby(rows, :reason), nrow => :n), :n; rev = true)
+        print_counts([string(r.reason) => r.n for r in eachrow(counts)], nrow(rows))
+    end
+    lists = read_text_csv(CS_LISTS_PATH)
+    if lists !== nothing && "entry_id" in names(lists)
+        rows = lists[
+            [(coalesce(r.entry_id, "") != "" && entry_kind(r) == "orthologue") ||
+                 occursin(r"orthologue|low_entity_identity", coalesce(r.reason, ""))
+             for r in eachrow(lists)], :]
+        println("NMR shift lists (orthologue entries and low-identity candidates):")
+        counts = sort!(combine(groupby(rows, [:reason, :state]), nrow => :n), :n;
+            rev = true)
+        print_counts(["$(r.reason) ($(r.state))" => r.n for r in eachrow(counts)],
+            nrow(rows))
+        if chemical_shift !== nothing && "state" in names(chemical_shift)
+            nmr = chemical_shift[coalesce.(chemical_shift.state, "") .== "orthologue", :]
+            println("Chemical shift labels, orthologue entries: ", nrow(nmr),
+                " (with a free/bound pair: ",
+                count(n -> parse(Int, n) > 0, nmr.n_pairs), ")")
+        end
+    end
+
+    # Final labels.
+    final = read_text_csv(FINAL_PATH)
+    sources = read_text_csv(FINAL_SOURCES_PATH)
+    if sources !== nothing && "state" in names(sources)
+        rows = sources[coalesce.(sources.state, "") .== "orthologue", :]
+        println("\nFinal labels: ", nrow(rows), " orthologue entries; source combinations:")
+        combos = sort!(combine(groupby(rows, :sources), nrow => :n), :n; rev = true)
+        print_counts([string(r.sources) => r.n for r in eachrow(combos)], nrow(rows))
+    end
+
+    # Examples: PDB + NMR first, then NMR, then PDB; the first 4 substitutions.
+    nrow(orthologues) == 0 && return
+    tables = (final = final, aggregated = aggregated, chemical_shift = chemical_shift,
+        slim = read_text_csv(SLIM_PATH))
+    canonical_by_protein = Dict(String(r.protein_id) => r for r in eachrow(canonical))
+    example_order = sortperm([(!(String(r.entry_id) in intersect(pdb_ids, nmr_ids)),
+                                  !(String(r.entry_id) in nmr_ids), String(r.entry_id))
+                              for r in eachrow(orthologues)])
+    println("\nExamples (positions ± 3 around the first 4 substitutions; `*` = residue",
+        " changed; values canonical / orthologue entry, `.` = not covered):")
+    for index in first(example_order, N_ROWS)
+        entry = orthologues[index, :]
+        haskey(canonical_by_protein, entry.protein_id) || continue
+        all_variants = split(coalesce(entry.details, ""), ";")
+        println("\n", entry.entry_id, ": ", length(all_variants),
+            " substitution(s), covered positions ", entry.observed_positions)
+        shown = (protein_disprot_id = entry.protein_disprot_id,
+            entry_id = entry.entry_id, sequence = entry.sequence,
+            details = join(first(all_variants, 4), ";"))
+        show_mutation_example(shown, canonical_by_protein[entry.protein_id], tables)
+    end
+end
+
 for (name, path) in CSV_FILES
     println("\n", "="^80, "\n", name, "  (", path, ")\n", "="^80)
     if !isfile(path)
@@ -444,5 +643,36 @@ for (name, path) in CSV_FILES
     println()
 end
 
+"""
+Disorder and binding labels are separate, in [0, 1]: list the `Label_*` columns
+of each table with their range (no combined [0, 2] label must remain).
+"""
+function show_label_ranges()
+    println(
+        "\n", "="^80, "\nLabel columns (separate disorder / binding labels in [0, 1])\n",
+        "="^80)
+    for (name, path) in CSV_FILES
+        table = read_text_csv(path)
+        table === nothing && continue
+        columns = filter(c -> startswith(c, "Label_"), names(table))
+        isempty(columns) && continue
+        println(name, ":")
+        for column in columns
+            values = Float64[]
+            for cell in table[!, column]
+                ismissing(cell) && continue
+                append!(values, filter(!isnan, _parse_label_vector(cell)))
+            end
+            range = isempty(values) ? "no value" :
+                    "min $(minimum(values)), max $(maximum(values))"
+            flag = !isempty(values) && (minimum(values) < 0 || maximum(values) > 1) ?
+                   "  <-- outside [0, 1]" : ""
+            println("  ", rpad(column, 32), range, flag)
+        end
+    end
+end
+
 show_nmr_summary()
 show_mutation_summary()
+show_orthologue_summary()
+show_label_ranges()

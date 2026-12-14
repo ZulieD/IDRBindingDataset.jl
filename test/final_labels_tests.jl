@@ -21,13 +21,13 @@ using TestItems
     # site: not counted) -> 3 / 3.
     labels = _final_residue_labels(residue_labels, [uniprot, pdb, nmr])
     @test isequal(labels.binding, [NaN, 0.5, 0.0, 0.0, 1.0])
-    @test labels.label == [0.0, 1.5, 1.0, 1.0, 2.0]
+    @test !haskey(labels, :label)        # no combined [0, 2] label
     @test labels.disorder == [0.0, 1.0, 1.0, 1.0, 1.0]
     @test labels.n_sources == [0, 3, 1, 2, 3]
 
-    # DisProt alone: binding residues get 2, disordered ones 1.
+    # DisProt alone: binding 1 on binding residues, 0 on the other disordered ones.
     alone = _final_residue_labels(residue_labels, [nothing, nothing, nothing])
-    @test alone.label == [0.0, 1.0, 1.0, 1.0, 2.0]
+    @test alone.disorder == [0.0, 1.0, 1.0, 1.0, 1.0]
     @test isequal(alone.binding, [NaN, 0.0, 0.0, 0.0, 1.0])
 
     # NMR disorder: residue 1 ordered in DisProt but disordered for NMR (d = 0.5,
@@ -38,11 +38,13 @@ using TestItems
         nmr_disorder = nmr_disorder)
     @test with_nmr.disorder == [0.5, 1.0, 0.5, 1.0, 1.0]
     @test with_nmr.binding ≈ [0.5, 0.5, 0.0, 0.0, 1.0]
-    @test with_nmr.label ≈ [1.0, 1.5, 0.5, 1.0, 2.0]
+    # Separate aggregation: NMR calling residue 3 ordered lowers d only, the
+    # binding of 3 is unchanged (same as without NMR disorder).
+    @test with_nmr.binding[3] == labels.binding[3]
 
-    # Ordered for every disorder source: label 0, no binding value.
+    # Ordered for every disorder source: d = 0, no binding value.
     ordered = _final_residue_labels([0], [[1.0]]; nmr_disorder = [0.0])
-    @test ordered.label == [0.0]
+    @test ordered.disorder == [0.0]
     @test isnan(only(ordered.binding))
 
     @test_throws DimensionMismatch _final_residue_labels(residue_labels, [zeros(3)])
@@ -73,8 +75,8 @@ end
     result = build_final_labels_table(dataset, uniprot, aggregated, nmr, slim)
     table = result.table
 
-    @test names(table) == ["protein_disprot_id", "protein_id", "Label_aggregate_all",
-        "Label_aggregate_all_disorder", "Label_aggregate_all_binding"]
+    @test names(table) == ["protein_disprot_id", "protein_id", "entry_id", "state",
+        "details", "Label_aggregate_all_disorder", "Label_aggregate_all_binding"]
     @test table.protein_disprot_id == ["DP1", "DP2"]
 
     # P1 residue 2: disordered in DisProt, ordered for NMR (d = 0.5); binding
@@ -85,10 +87,11 @@ end
           [0.0, 0.5, 1.0, 1.0]
     @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[1]),
         [NaN, 0.375, 0.5, 0.667])
-    @test _parse_label_vector(table.Label_aggregate_all[1]) == [0.0, 0.875, 1.5, 1.667]
 
     # P2: DisProt and SLiM 0 (no motif): the DisProt binding residue drops to 1/2.
-    @test _parse_label_vector(table.Label_aggregate_all[2]) == [0.0, 1.0, 1.5]
+    @test _parse_label_vector(table.Label_aggregate_all_disorder[2]) == [0.0, 1.0, 1.0]
+    @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[2]),
+        [NaN, 0.0, 0.5])
 
     sources = result.sources
     @test sources.sources == ["disprot;uniprot;pdb;chemical_shift;slim", "disprot"]
@@ -100,4 +103,39 @@ end
     @test sources.n_4_sources == [2, 0]
     @test sources.n_5_sources == [0, 0]
     @test sources.n_1_source == [0, 0]
+end
+
+@testitem "Final labels of mutation entries" begin
+    using Test
+    using IDRBindingDataset.DataFrames
+    using IDRBindingDataset: build_final_labels_table, _parse_label_vector
+
+    # Canonical P1 and its mutation entry T3G (same DisProt labels).
+    entries = DataFrame(protein_id = ["P1", "P1"], protein_disprot_id = ["DP1", "DP1"],
+        entry_id = ["P1", "P1_T3G"], state = ["canonical", "mutation"],
+        details = Union{Missing, String}[missing, "T3G"], sequence = ["MKTA", "MKGA"],
+        residue_labels = ["0122", "0122"])
+    uniprot = DataFrame(protein_id = ["P1"], residues_binding_in_uniprot = ["3"])
+    # PDB labels per entry: no contact (canonical), contacts (mutation).
+    aggregated = DataFrame(protein_id = ["P1", "P1"], entry_id = ["P1", "P1_T3G"],
+        Label_PDB_binding = ["[NaN,NaN,0.0,0.0]", "[NaN,NaN,1.0,1.0]"])
+    nmr = DataFrame(protein_id = String[], Label_chemical_shift_disorder = String[],
+        Label_chemical_shift_binding = String[])
+    slim = DataFrame(protein_id = ["P1", "P1"], entry_id = ["P1", "P1_T3G"],
+        Label_SLiM = fill("[NaN,0.0,0.0,0.0]", 2))
+
+    result = build_final_labels_table(entries, uniprot, aggregated, nmr, slim)
+    table = result.table
+    @test table.entry_id == ["P1", "P1_T3G"]
+    @test table.state == ["canonical", "mutation"]
+    # Canonical, residue 3: DisProt 1, UniProt 1, PDB 0, SLiM 0 -> 2/4; residue 4:
+    # DisProt 1, PDB 0, SLiM 0 -> 1/3.
+    @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[1]),
+        [NaN, 0.0, 0.5, 0.333])
+    # Mutation, residue 3 (mutated): DisProt 1, PDB 1, SLiM 0 (UniProt no vote)
+    # -> 2/3; residue 4: DisProt 1, PDB 1, SLiM 0 -> 2/3.
+    @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[2]),
+        [NaN, 0.0, 0.667, 0.667])
+    # The only UniProt site is mutated: UniProt does not cover the mutation entry.
+    @test result.sources.sources == ["disprot;uniprot;pdb", "disprot;pdb"]
 end
