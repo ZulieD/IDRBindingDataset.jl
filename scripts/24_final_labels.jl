@@ -46,7 +46,7 @@ function parse_command_line(args)
         description = """
 Combine the five binding evidence sources into final residue labels, one row
 per dataset entry keyed by `protein_disprot_id`, `protein_id` and `entry_id`
-(canonical protein, mutation or orthologue entry of 20_aggregated_labels.jl /
+(canonical protein or engineering mutation of 20_aggregated_labels.jl /
 22_chemical_shift_labels.jl; PDB, chemical shift and SLiM labels are read for
 the entry, UniProt sites give no vote on variant residues):
 DisProt labels, UniProt binding sites (18_uniprot_binding_sites.jl), PDB
@@ -142,8 +142,7 @@ function main()
     _write_csv_gz(table, output_path)
     _write_csv_gz(sources, sources_path)
 
-    n_mutation = count(==("mutation"), table.state)
-    n_orthologue = count(==("orthologue"), table.state)
+    n_engineering = count(==("engineering_mutation"), table.state)
     source_counts = [name => count(s -> name in split(s, ";"), sources.sources)
                      for name in FINAL_LABEL_SOURCES]
     combination_counts = sort!(combine(groupby(sources, :sources), nrow => :n), :n;
@@ -162,11 +161,12 @@ function main()
     _write_artifact_readme(readme_path;
         title = "Final Residue Binding Labels (DisProt, UniProt, PDB, Chemical Shift, SLiM)",
         description = """
-One row per dataset entry: the `canonical` entry of each protein, the
-`mutation` entries (`details`: variants seen in PDB structures, script 20, or
-BMRB entities, script 22, on the DisProt binding region ± flank) and the
-`orthologue` entries (constructs below the identity filter, identical on their
-overlap); PDB and chemical shift labels computed for the entry, SLiM instances
+One row per dataset entry: the `canonical` entry of each protein and its
+`engineering_mutation` entries (`details`: variants seen in PDB structures,
+script 20, or BMRB entities, script 22, on the DisProt binding region ± flank,
+or every variant of a construct below the identity filter; structures and
+entities carrying exactly the same variants share an entry, `variant_region`
+says where they sit); PDB and chemical shift labels computed for the entry, SLiM instances
 of the protein; UniProt binding sites give no vote on variant residues. Each vector column has one value per residue of the UniProt
 sequence. Disorder `d` is the mean disorder vote of DisProt (`0`/`1`)
 and NMR (`Label_chemical_shift_disorder`, when evaluable). On residues with
@@ -193,7 +193,7 @@ are covered by 1 to 5 binding sources.
             "SLiM labels" => _relpath_from_repo(options.slim_labels_path)],
         outputs = vcat(
             [
-                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(n_mutation) mutation, $(n_orthologue) orthologue)",
+                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(n_engineering) engineering mutations)",
                 DEFAULT_SOURCES_FILENAME => "$(nrow(sources)) entries"],
             ["Entries with source $(name)" => n for (name, n) in source_counts],
             coverage),
@@ -204,7 +204,7 @@ are covered by 1 to 5 binding sources.
             ["($(DEFAULT_SOURCES_FILENAME)) $(column)" => definition
              for (column, definition) in _FINAL_LABEL_SOURCES_COLUMN_DEFINITIONS]))
 
-    println("Final labels written to $(output_path) (entries=$(nrow(table)), mutation entries=$(n_mutation), orthologue entries=$(n_orthologue)).")
+    println("Final labels written to $(output_path) (entries=$(nrow(table)), engineering mutations=$(n_engineering)).")
     println("Entries per source:")
     for (name, n) in source_counts
         println("  ", rpad(name, 16), n)

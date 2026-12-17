@@ -1,0 +1,27 @@
+  Activating new project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/scripts`
+    Updating registry at `~/.julia/registries/General.toml`
+   Resolving package versions...
+    Updating `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/scripts/Project.toml`
+  [c7e460c6] + ArgParse v1.2.0
+    Updating `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/scripts/Manifest.toml`
+  [c7e460c6] + ArgParse v1.2.0
+  [b718987f] + TextWrap v1.0.2
+  [56ddb016] + Logging v1.11.0
+ERROR: LoadError: ArgumentError: Package CSV not found in current path.
+- Run `import Pkg; Pkg.add("CSV")` to install the CSV package.
+Stacktrace:
+ [1] macro expansion
+   @ ./loading.jl:2470 [inlined]
+ [2] macro expansion
+   @ ./lock.jl:376 [inlined]
+ [3] __require(into::Module, mod::Symbol)
+   @ Base ./loading.jl:2453
+ [4] require(into::Module, mod::Symbol)
+   @ Base ./loading.jl:2429
+ [5] include(mod::Module, _path::String)
+   @ Base ./Base.jl:306
+ [6] exec_options(opts::Base.JLOptions)
+   @ Base ./client.jl:317
+ [7] _start()
+   @ Base ./client.jl:550
+in expression starting at /var/spool/slurmd/job1306633/slurm_script:15

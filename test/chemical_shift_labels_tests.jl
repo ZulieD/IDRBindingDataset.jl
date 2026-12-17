@@ -283,12 +283,12 @@ end
 
     result = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
         logger = _ -> nothing)
-    # 90011 (variant on 48) goes to a mutation entry, used on its own.
+    # 90011 (variant on 48) goes to an engineering mutation, used on its own.
     @test result.lists.reason == ["used", "used", "used"]
     variant = "$(F.PROTEIN[48])48$(inside[48 - 4 + 2])"
-    @test result.lists.entry_id == ["PSYN1", "PSYN1", "PSYN1_$(variant)"]
-    @test result.labels.entry_id == ["PSYN1", "PSYN1_$(variant)"]
-    @test result.labels.state == ["canonical", "mutation"]
+    @test result.lists.entry_id == ["PSYN1", "PSYN1", "PSYN1_engineering_1"]
+    @test result.labels.entry_id == ["PSYN1", "PSYN1_engineering_1"]
+    @test result.labels.state == ["canonical", "engineering_mutation"]
     @test isequal(result.labels.details, [missing, variant])
 
     # Canonical: the mutated residue 20 (outside the binding region) is not
@@ -296,24 +296,25 @@ end
     n_free = _parse_label_vector(result.labels.cs_n_free[1])
     @test n_free[20] == 1
     @test n_free[21] == 2
-    # Mutation entry: its own free list, the mutated residue 48 included.
+    # Engineering mutation: its own free list, the mutated residue 48 included.
     mutant_free = _parse_label_vector(result.labels.cs_n_free[2])
     @test mutant_free[48] == 1
     @test mutant_free[21] == 1
 
-    # Dataset entries with the NMR mutation entry.
+    # Dataset entries with the NMR engineering mutation.
     entries_table = IDRBindingDataset.build_dataset_entries(dataset, result.labels)
-    @test entries_table.entry_id == ["PSYN1", "PSYN1_$(variant)"]
+    @test entries_table.entry_id == ["PSYN1", "PSYN1_engineering_1"]
+    @test isequal(entries_table.variant_region, [missing, "disorder"])
     @test entries_table.sequence[2][48] == inside[48 - 4 + 2]
 end
 
-@testitem "Orthologue NMR constructs" setup = [ChemicalShiftFixtures] begin
+@testitem "NMR engineering mutations" setup = [ChemicalShiftFixtures] begin
     using Test
     using JSON
     using IDRBindingDataset.DataFrames
     using IDRBindingDataset: build_disprot_bmrb_mapping_table, build_chemical_shift_labels,
                              build_dataset_entries, _parse_label_vector,
-                             CHEMICAL_SHIFT_DEFAULT_SETTINGS
+                             _normalize_details, CHEMICAL_SHIFT_DEFAULT_SETTINGS
     F = ChemicalShiftFixtures
 
     other(c) = c == 'W' ? 'F' : 'W'
@@ -329,7 +330,7 @@ end
     # Below the identity filter (6 substitutions on 70 residues), the same
     # construct in a free (90020) and a bound (90021) list; 90022: free list of
     # another construct (one more substitution on 60), without bound list (a
-    # free-only orthologue); 90023: bound list of a third construct (substitution
+    # free-only entry); 90023: bound list of a third construct (substitution
     # on 65), without free list.
     sites = [10, 20, 30, 38, 40, 45]
     ortho = substituted(sites)
@@ -364,15 +365,17 @@ end
         logger = _ -> nothing)
     lists = Dict(r.bmrb_id => r for r in eachrow(result.lists))
     @test lists["90020"].reason == "used" && lists["90021"].reason == "used"
-    @test lists["90020"].entry_id == "PSYN1_orthologue_1"
-    @test lists["90021"].entry_id == "PSYN1_orthologue_1"
-    # Free only: an orthologue entry with disorder labels (no pair).
+    # The two lists of the same construct share an entry.
+    @test lists["90020"].entry_id == "PSYN1_engineering_1"
+    @test lists["90021"].entry_id == "PSYN1_engineering_1"
+    # Free only: an entry with disorder labels (no pair).
     @test lists["90022"].reason == "used"
-    @test lists["90022"].entry_id == "PSYN1_orthologue_2"
-    @test lists["90023"].reason == "orthologue_no_free_state"
+    @test lists["90022"].entry_id == "PSYN1_engineering_2"
+    @test lists["90023"].reason == "engineering_no_free_state"
     @test result.labels.entry_id ==
-          ["PSYN1", "PSYN1_orthologue_1", "PSYN1_orthologue_2"]
-    @test result.labels.state == ["canonical", "orthologue", "orthologue"]
+          ["PSYN1", "PSYN1_engineering_1", "PSYN1_engineering_2"]
+    @test result.labels.state ==
+          ["canonical", "engineering_mutation", "engineering_mutation"]
     details = join(variant.(sites), ";")
     @test result.labels.details[2] == details
     @test result.labels.details[3] == join(variant.(vcat(sites, 60)), ";")
@@ -382,51 +385,56 @@ end
     @test result.labels.identity_to_canonical[2] ≈ 64 / 70 atol=1e-3
     @test result.labels.identity_to_canonical[3] ≈ 63 / 70 atol=1e-3
     @test ismissing(result.labels.identity_to_canonical[1])
-    # Requiring binding coverage of 60 residues: no orthologue.
+    # Requiring binding coverage of 60 residues: no entry.
     strict = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
         settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS,
-            (orthologue_min_binding_residues = 60,)),
+            (engineering_min_binding_residues = 60,)),
         logger = _ -> nothing)
     @test strict.labels.entry_id == ["PSYN1"]
-    @test count(==("orthologue_no_binding_coverage"), strict.lists.reason) == 3
-    # The substituted residues are used in the orthologue entry.
+    @test count(==("engineering_no_binding_coverage"), strict.lists.reason) == 3
+    # The substituted residues are used in the entry.
     @test _parse_label_vector(result.labels.cs_n_free[2])[40] == 1
-    # The orthologue is an entry of its own in the dataset entries.
+    # The construct is an entry of its own in the dataset entries.
     entries_table = build_dataset_entries(dataset, result.labels)
-    @test entries_table.state == ["canonical", "orthologue", "orthologue"]
+    @test entries_table.state ==
+          ["canonical", "engineering_mutation", "engineering_mutation"]
     @test entries_table.identity_to_canonical[2] ≈ 64 / 70 atol=1e-3
     @test entries_table.sequence[2][40] == other(F.PROTEIN[40])
+    # The variants sit in the ordered, disordered and binding regions.
+    @test entries_table.variant_region[2] == "complete"
 
-    # Without orthologues: low_entity_identity, as before.
+    # Without engineering mutations: low_entity_identity, as before.
     without = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
-        settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS, (orthologues = false,)),
+        settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS, (engineering = false,)),
         logger = _ -> nothing)
     @test without.labels.entry_id == ["PSYN1"]
     @test count(==("low_entity_identity"), without.lists.reason) == 4
 
-    # A PDB orthologue entry (script 20) identical on the overlap is joined:
-    # same entry, merged variants and covered positions.
-    pdb = DataFrame(protein_id = ["PSYN1"], entry_id = ["PSYN1_orthologue_1"],
-        state = ["orthologue"], details = [join(variant.([38, 40, 45]), ";")],
+    # A PDB entry (script 20) carrying exactly the same variants is reused:
+    # same entry identifier, covered positions of both sources.
+    pdb = DataFrame(protein_id = ["PSYN1"], entry_id = ["PSYN1_engineering_1"],
+        state = ["engineering_mutation"], details = [details],
         observed_positions = ["35-78"])
     with_pdb = build_dataset_entries(dataset, pdb)
     joined = build_chemical_shift_labels(with_pdb, mapping; cache_dir = cache_dir,
         logger = _ -> nothing)
     @test joined.labels.entry_id ==
-          ["PSYN1", "PSYN1_orthologue_1", "PSYN1_orthologue_2"]
+          ["PSYN1", "PSYN1_engineering_1", "PSYN1_engineering_2"]
     @test joined.labels.details[2] == details
-    @test joined.labels.observed_positions[2] == "5-78"
+    @test joined.labels.observed_positions[2] == "5-74"
     updated = build_dataset_entries(with_pdb, joined.labels)
     @test nrow(updated) == 3
+    # The entry covers the positions of the PDB structure and of the lists.
     @test updated.observed_positions[2] == "5-78"
     @test updated.identity_to_canonical[2] ≈ 68 / 74 atol=1e-3
-    # A PDB orthologue with another residue on 40: the NMR one is a new entry.
-    pdb.details[1] = "$(variant(38));$(F.PROTEIN[40])40A;$(variant(45))"
+    # A PDB entry with another residue on 40: not the same variants, so the
+    # NMR construct starts an entry of its own.
+    pdb.details[1] = _normalize_details("$(details);$(F.PROTEIN[40])40A")
     other_pdb = build_dataset_entries(dataset, pdb)
     separate = build_chemical_shift_labels(other_pdb, mapping; cache_dir = cache_dir,
         logger = _ -> nothing)
     @test separate.labels.entry_id ==
-          ["PSYN1", "PSYN1_orthologue_2", "PSYN1_orthologue_3"]
+          ["PSYN1", "PSYN1_engineering_2", "PSYN1_engineering_3"]
     @test nrow(build_dataset_entries(other_pdb, separate.labels)) == 4
 end
 

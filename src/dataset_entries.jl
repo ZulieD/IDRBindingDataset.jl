@@ -1,25 +1,27 @@
 using DataFrames
 
 # ---------------------------------------------------------------------------
-# Dataset entries: the canonical protein, its mutants and its orthologues.
+# Dataset entries: the canonical protein and its engineering mutations.
 #
 # 20_aggregated_labels.jl groups the PDB entries of a protein by the mutations
 # they carry on the DisProt binding region ± `BINDING_REGION_FLANK` residues:
 # PDB entries without such mutation give the `canonical` entry (UniProt
-# sequence), each distinct set of mutations a `mutation` entry whose sequence
-# carries the mutations (`details`, e.g. `L27P;A30G`).
+# sequence), each distinct set of mutations an `engineering_mutation` entry
+# (`<protein_id>_engineering_<n>`) whose sequence carries them (`details`,
+# e.g. `L27P;A30G`).
 # 22_chemical_shift_labels.jl does the same with the BMRB entities (variants on
 # the binding region ± flank, indels included, e.g. `L40del`, `40_41insGG`)
 # and adds the entries found only by NMR.
 # Structures and BMRB entities below the identity filter (< 95 % identical to
-# UniProt) are not discarded at once: those identical to each other on every
-# UniProt position they both cover (at least `ORTHOLOGUE_MIN_OVERLAP`
-# positions; no variant accepted between them) form an
-# `orthologue` entry (`<protein_id>_orthologue_<n>`; `details` = all their
-# variants against UniProt, `observed_positions` = UniProt positions covered).
-# PDB orthologues are made by 20_aggregated_labels.jl; a BMRB orthologue needs
-# a free and a bound list identical to each other (22_chemical_shift_labels.jl)
-# and joins a PDB orthologue entry when identical to it on their overlap.
+# UniProt) are handled the same way and are not discarded at once: they are
+# engineering mutations carrying every variant of the construct, and only the
+# structures / entities carrying exactly the same variants are aggregated into
+# the same entry. Such a construct must be aligned on the DisProt binding
+# region; a BMRB one needs at least one free list.
+# `variant_region` says where the variants of an entry sit (`binding`,
+# `disorder`, `order`, or `complete` when they sit in more than one region)
+# and `identity_to_canonical` how far the construct is from the UniProt
+# sequence on the positions it covers (`observed_positions`).
 # Every entry is analysed as a protein
 # of its own by the next scripts (chemical shifts, SLiMs, final labels), keyed
 # by `entry_id`; per-residue vectors always follow the UniProt numbering.
@@ -29,22 +31,16 @@ using DataFrames
 
 "Value of `state` for the entry of the UniProt sequence."
 const ENTRY_STATE_CANONICAL = "canonical"
-"Value of `state` for an entry carrying variants seen in PDB or BMRB structures."
-const ENTRY_STATE_MUTATION = "mutation"
 """
-Value of `state` for an entry whose sequence fails the identity filter against
-UniProt but is identical (100 % on the overlap) between its PDB structures and
-its free and bound BMRB lists (see `_orthologue_signature`).
+Value of `state` for an entry carrying variants (mutations, tags, engineered
+residues, species differences) seen in PDB structures or BMRB entities: a
+point mutation on the DisProt binding region as well as a construct below the
+identity filter carrying every one of its variants. Only the structures /
+entities carrying exactly the same variants share an entry.
 """
-const ENTRY_STATE_ORTHOLOGUE = "orthologue"
-"""
-Minimum number of UniProt positions two constructs must both cover to be
-compared (and grouped) as orthologues: without overlap, "identical on the
-overlap" would hold for any two constructs.
-"""
-const ORTHOLOGUE_MIN_OVERLAP = 5
+const ENTRY_STATE_ENGINEERING = "engineering_mutation"
 "States of the entries built from variants (`details`) of the canonical sequence."
-const ENTRY_VARIANT_STATES = (ENTRY_STATE_MUTATION, ENTRY_STATE_ORTHOLOGUE)
+const ENTRY_VARIANT_STATES = (ENTRY_STATE_ENGINEERING,)
 
 function _has_value(row, column::Symbol)
     hasproperty(row, column) &&
@@ -64,7 +60,7 @@ _entry_id(row)::String = _has_value(row, :entry_id) ? String(row.entry_id) :
 """
     _entry_state(row)::String
 
-`state` (`canonical`, `mutation` or `orthologue`) of a dataset-entries row; `canonical` when
+`state` (`canonical` or `engineering_mutation`) of a dataset-entries row; `canonical` when
 the table has no `state` column. Only for dataset-entries rows: the BMRB tables
 use `state` for the free/bound state.
 """
@@ -91,20 +87,22 @@ function _entry_columns(row)
 end
 
 """
-    _mutation_entry_id(protein_id, details)::String
+    _engineering_entry_id(protein_id, n)::String
 
-Identifier of a mutation entry: `"P12345_L27P_A30G"` for `details = "L27P;A30G"`.
+Identifier of the `n`-th engineering mutation of a protein:
+`"P12345_engineering_1"`. Entries are numbered (and not named after their
+variants) because a construct can carry dozens of them.
 """
-_mutation_entry_id(protein_id::AbstractString, details::AbstractString)::String = string(
-    protein_id, "_", replace(details, ";" => "_"))
+_engineering_entry_id(protein_id::AbstractString, n::Integer)::String = string(
+    protein_id, "_engineering_", n)
 
-"""
-    _orthologue_entry_id(protein_id, n)::String
-
-Identifier of the `n`-th orthologue entry of a protein: `"P12345_orthologue_1"`.
-"""
-_orthologue_entry_id(protein_id::AbstractString, n::Integer)::String = string(
-    protein_id, "_orthologue_", n)
+"Number `n` of an entry identifier `<protein_id>_engineering_<n>`, `0` otherwise."
+function _engineering_entry_number(entry_id::AbstractString)::Int
+    matched = match(r"_engineering_(\d+)$", entry_id)
+    matched === nothing && return 0
+    number = matched[1]
+    number === nothing ? 0 : parse(Int, number)
+end
 
 # Variants of an entry (`details`, `;`-separated, sorted by position), on the
 # UniProt numbering (HGVS-like protein notation):
@@ -230,142 +228,72 @@ function _apply_substitutions(sequence::AbstractString, details)::String
 end
 
 # ---------------------------------------------------------------------------
-# Orthologue signatures: the residues a structure or a BMRB entity shows on the
-# UniProt numbering, to test "100 % identical on the overlap".
+# Engineering mutations: the variants a construct carries, where they sit, and
+# how far it is from the UniProt sequence.
 # ---------------------------------------------------------------------------
 
 """
-    _OrthologueSignature
+    _normalize_details(details)::Union{Missing, String}
 
-Residues of a construct on the UniProt numbering: `residues` (UniProt position
-=> observed residue, on every covered position), `deleted` (UniProt positions
-missing inside the aligned region), `inserted` (UniProt position => residues
-inserted after it) and `knows_insertions` (`false` for PDB structures: SIFTS
-does not map inserted residues, so a PDB never contradicts an insertion).
+Variants of a construct parsed and written again, sorted by position
+(`_format_variants`): the key that decides whether two structures or BMRB
+entities carry exactly the same mutations. `missing` when there is none.
 """
-const _OrthologueSignature = @NamedTuple{residues::Dict{Int, Char}, deleted::Set{Int},
-    inserted::Dict{Int, String}, knows_insertions::Bool}
+_normalize_details(details)::Union{Missing, String} = _format_variants(
+    _parse_variants(details))
 
 """
-    _orthologue_signature(sequence, positions; details = missing,
-        knows_insertions = true)
+    VARIANT_REGIONS
 
-Signature of a construct covering the UniProt `positions`, carrying the
-variants `details` against the UniProt `sequence` (substitutions give the
-observed residue; deletions and insertions are kept as such).
+Values of `variant_region`: where the variants of an engineering mutation sit
+on the DisProt labels, `complete` when they sit in more than one region.
 """
-function _orthologue_signature(sequence::AbstractString, positions;
-        details = missing, knows_insertions::Bool = true)::_OrthologueSignature
-    residues = collect(uppercase(sequence))
-    n = length(residues)
-    signature = (
-        residues = Dict{Int, Char}(p => residues[p]
-        for p in positions if 1 <= p <= n),
-        deleted = Set{Int}(), inserted = Dict{Int, String}(),
-        knows_insertions = knows_insertions)
-    for v in _parse_variants(details)
-        if v.kind == :substitution
-            signature.residues[v.position] = only(v.observed)
-        elseif v.kind == :deletion
-            delete!(signature.residues, v.position)
-            push!(signature.deleted, v.position)
-        else
-            signature.inserted[v.position] = v.observed
-        end
+const VARIANT_REGIONS = ("binding", "disorder", "order", "complete")
+
+"""
+    _variant_region(details, residue_labels)::Union{Missing, String}
+
+Where the variants of `details` sit: `binding` (every variant on a DisProt
+binding residue, label `2`), `disorder` (label `1`), `order` (label `0`) or
+`complete` (variants in more than one of these regions). `missing` without
+variant inside the sequence (canonical entry).
+"""
+function _variant_region(details,
+        residue_labels::AbstractVector{<:Integer})::Union{Missing, String}
+    regions = Set{String}()
+    for variant in _parse_variants(details)
+        1 <= variant.position <= length(residue_labels) || continue
+        label = residue_labels[variant.position]
+        push!(regions,
+            label == _RESIDUE_LABEL_BINDING ? "binding" :
+            label == _RESIDUE_LABEL_DISORDERED ? "disorder" : "order")
     end
-    signature
+    isempty(regions) ? missing : length(regions) == 1 ? only(regions) : "complete"
 end
 
 """
-    _orthologue_compatible(a, b; min_overlap = ORTHOLOGUE_MIN_OVERLAP)::Bool
+    _merge_position_ranges(ranges...)::Union{Missing, String}
 
-`true` when two signatures cover at least `min_overlap` common UniProt positions
-and are identical on every position they both cover (same residue, no deletion
-on one where the other has a residue, same insertions between positions both
-cover when both know insertions). Positions covered by only one of them are
-not compared (constructs of different lengths, tags).
+Union of position ranges (`"3-6;10"`), as ranges; `missing` when empty.
 """
-function _orthologue_compatible(a::_OrthologueSignature, b::_OrthologueSignature;
-        min_overlap::Integer = ORTHOLOGUE_MIN_OVERLAP)::Bool
-    count(p -> haskey(b.residues, p), keys(a.residues)) >= min_overlap || return false
-    for (p, residue) in a.residues
-        other = get(b.residues, p, nothing)
-        other === nothing || other == residue || return false
+function _merge_position_ranges(ranges...)::Union{Missing, String}
+    positions = Int[]
+    for value in ranges
+        ismissing(value) || append!(positions, _parse_residue_ranges(string(value)))
     end
-    any(p -> haskey(b.residues, p), a.deleted) && return false
-    any(p -> haskey(a.residues, p), b.deleted) && return false
-    if a.knows_insertions && b.knows_insertions
-        for (x, y) in ((a, b), (b, a)), p in union(keys(x.inserted), keys(y.inserted))
-
-            covered = (haskey(x.residues, p) || p in x.deleted) &&
-                      (haskey(y.residues, p + 1) || (p + 1) in y.deleted) &&
-                      (haskey(y.residues, p) || p in y.deleted) &&
-                      (haskey(x.residues, p + 1) || (p + 1) in x.deleted)
-            covered && get(x.inserted, p, "") != get(y.inserted, p, "") && return false
-        end
-    end
-    true
+    isempty(positions) ? missing : _format_position_ranges(sort!(unique!(positions)))
 end
 
 """
-    _orthologue_merge(a, b)::_OrthologueSignature
+    _variant_identity(details, observed_positions)::Union{Missing, Float64}
 
-Union of two compatible signatures (see `_orthologue_compatible`).
-"""
-function _orthologue_merge(a::_OrthologueSignature,
-        b::_OrthologueSignature)::_OrthologueSignature
-    (residues = merge(a.residues, b.residues), deleted = union(a.deleted, b.deleted),
-        inserted = merge(a.inserted, b.inserted),
-        knows_insertions = a.knows_insertions || b.knows_insertions)
-end
-
-"""
-    _orthologue_details(sequence, signature)::Union{Missing, String}
-
-Variants of a signature against the UniProt `sequence` (`_format_variants`):
-every substitution, deletion and insertion.
-"""
-function _orthologue_details(sequence::AbstractString,
-        signature::_OrthologueSignature)::Union{Missing, String}
-    residues = collect(uppercase(sequence))
-    variants = _parse_variants(missing)
-    for (p, residue) in signature.residues
-        residue == residues[p] ||
-            push!(variants,
-                (kind = :substitution, position = p, reference = residues[p],
-                    observed = string(residue)))
-    end
-    for p in signature.deleted
-        push!(variants, (kind = :deletion, position = p, reference = residues[p],
-            observed = ""))
-    end
-    for (p, inserted) in signature.inserted
-        push!(variants, (kind = :insertion, position = p, reference = ' ',
-            observed = inserted))
-    end
-    _format_variants(variants)
-end
-
-"""
-    _orthologue_observed_positions(signature)::Union{Missing, String}
-
-UniProt positions covered by a signature (residues and deletions), as ranges.
-"""
-function _orthologue_observed_positions(signature::_OrthologueSignature)
-    _format_position_ranges(
-        sort!(collect(union(keys(signature.residues), signature.deleted))))
-end
-
-"""
-    _orthologue_identity(details, observed_positions)::Union{Missing, Float64}
-
-Identity of an orthologue entry to the canonical (UniProt) sequence on the
+Identity of an engineering mutation to the canonical (UniProt) sequence on the
 positions it covers: `(n - v) / n` with `n` the covered UniProt positions
 (`observed_positions`) and `v` its substitutions (including to `X`) and
 deletions on them (`details`; insertions are not counted). `missing` without
-`observed_positions` (canonical and mutation entries). Rounded to 3 digits.
+`observed_positions`. Rounded to 3 digits.
 """
-function _orthologue_identity(details, observed_positions)::Union{Missing, Float64}
+function _variant_identity(details, observed_positions)::Union{Missing, Float64}
     (ismissing(observed_positions) || isempty(strip(string(observed_positions)))) &&
         return missing
     observed = Set(_parse_residue_ranges(string(observed_positions)))
@@ -376,43 +304,43 @@ function _orthologue_identity(details, observed_positions)::Union{Missing, Float
 end
 
 """
-    _covers_binding(signature, residue_labels; min_residues = 1)::Bool
+    _covers_binding(positions, residue_labels; min_residues = 1)::Bool
 
-`true` when the signature covers at least `min_residues` DisProt binding
-residues (label `2`): an orthologue must be aligned on the binding region.
+`true` when the UniProt `positions` a construct covers include at least
+`min_residues` DisProt binding residues (label `2`): a construct below the
+identity filter must be aligned on the binding region.
 """
-function _covers_binding(signature::_OrthologueSignature,
-        residue_labels::AbstractVector{<:Integer}; min_residues::Integer = 1)::Bool
+function _covers_binding(positions, residue_labels::AbstractVector{<:Integer};
+        min_residues::Integer = 1)::Bool
     count(
         p -> 1 <= p <= length(residue_labels) &&
              residue_labels[p] == _RESIDUE_LABEL_BINDING,
-        keys(signature.residues)) >= min_residues
+        unique(positions)) >= min_residues
 end
 
 """
-    _group_orthologues(signatures; min_overlap = ORTHOLOGUE_MIN_OVERLAP)
+    _engineering_registry(entries)
 
-Greedy grouping of signatures identical on their overlap
-(`_orthologue_compatible`): visited in order, each joins the first group whose
-merged signature is compatible with it (the group signature becomes the
-union), otherwise starts a new group. Returns `(groups, merged)`: the indices
-of each group and its merged signature.
+`protein_id => (ids, n_max)` of the engineering mutations of an entries table:
+`ids` maps the normalized `details` of each entry to its `entry_id` (to reuse
+the entry of 20_aggregated_labels.jl when a BMRB entity carries exactly the
+same variants) and `n_max` is the highest number already used.
 """
-function _group_orthologues(signatures::AbstractVector;
-        min_overlap::Integer = ORTHOLOGUE_MIN_OVERLAP)
-    groups = Vector{Vector{Int}}()
-    merged = _OrthologueSignature[]
-    for (index, signature) in enumerate(signatures)
-        group = findfirst(m -> _orthologue_compatible(m, signature; min_overlap), merged)
-        if group === nothing
-            push!(groups, [index])
-            push!(merged, signature)
-        else
-            push!(groups[group], index)
-            merged[group] = _orthologue_merge(merged[group], signature)
-        end
+function _engineering_registry(entries::AbstractDataFrame)
+    registry = Dict{String, @NamedTuple{ids::Dict{String, String}, n_max::Int}}()
+    ("entry_id" in names(entries) && "state" in names(entries)) || return registry
+    for row in eachrow(entries)
+        _entry_state(row) == ENTRY_STATE_ENGINEERING || continue
+        details = _entry_details(row)
+        ismissing(details) && continue
+        entry_id = _entry_id(row)
+        protein = get!(registry, String(row.protein_id),
+            (ids = Dict{String, String}(), n_max = 0))
+        protein.ids[String(details)] = entry_id
+        registry[String(row.protein_id)] = (ids = protein.ids,
+            n_max = max(protein.n_max, _engineering_entry_number(entry_id)))
     end
-    (groups = groups, merged = merged)
+    registry
 end
 
 """
@@ -420,17 +348,18 @@ end
 
 Dataset entries for the scripts after 20_aggregated_labels.jl. Starts from
 `dataset`: the final dataset (every protein becomes a `canonical` entry,
-`entry_id = protein_id`) or an entries table (kept as is). Adds one `mutation`
-entry for each `mutation` row of `tables` (with `protein_id`, `entry_id`,
-`state`, `details`) not yet present: same DisProt labels and dataset columns
-as the canonical entry, `sequence` carrying the variants of `details`
-(`_apply_mutations`; indels change its length, the per-residue vectors keep
-the UniProt numbering). `orthologue` rows are added the same way, with their
-`observed_positions`; an orthologue entry already present is updated from a
-later table (22_chemical_shift_labels.jl merges BMRB variants into a PDB
-orthologue entry). `identity_to_canonical` (`_orthologue_identity`) gives the
-identity of each orthologue entry to the UniProt sequence on its covered
-positions. The columns `entry_id`, `state`, `details`, `observed_positions` and
+`entry_id = protein_id`) or an entries table (kept as is). Adds one
+`engineering_mutation` entry for each such row of `tables` (with `protein_id`,
+`entry_id`, `state`, `details`, `observed_positions`) not yet present: same
+DisProt labels and dataset columns as the canonical entry, `sequence` carrying
+the variants of `details` (`_apply_mutations`; indels change its length, the
+per-residue vectors keep the UniProt numbering). An entry already present
+keeps its variants (a later table reuses its `entry_id` only when it carries
+exactly the same ones) and its `observed_positions` grow with those of the new
+source. `variant_region` (`_variant_region`) says where the variants sit and
+`identity_to_canonical` (`_variant_identity`) how far the construct is from
+the UniProt sequence on its covered positions. The columns `entry_id`,
+`state`, `details`, `variant_region`, `observed_positions` and
 `identity_to_canonical` follow `protein_id`.
 """
 function build_dataset_entries(dataset::AbstractDataFrame, tables::AbstractDataFrame...)::DataFrame
@@ -467,18 +396,15 @@ function build_dataset_entries(dataset::AbstractDataFrame, tables::AbstractDataF
             entry_id = String(mutant.entry_id)
             index = get(canonical_row, String(mutant.protein_id), nothing)
             index === nothing && continue
-            observed = state == ENTRY_STATE_ORTHOLOGUE &&
-                       _has_value(mutant, :observed_positions) ?
+            observed = _has_value(mutant, :observed_positions) ?
                        String(mutant.observed_positions) : missing
             details = ismissing(mutant.details) ? missing : String(mutant.details)
             sequence = _apply_mutations(uppercase(string(entries.sequence[index])), details)
             if entry_id in existing
-                # An orthologue entry grows when a later source joins it.
-                state == ENTRY_STATE_ORTHOLOGUE || continue
+                # Same entry (same variants): its covered positions grow.
                 row = findfirst(==(entry_id), entries.entry_id)
-                entries.details[row] = details
-                entries.sequence[row] = sequence
-                entries.observed_positions[row] = observed
+                entries.observed_positions[row] = _merge_position_ranges(
+                    entries.observed_positions[row], observed)
                 continue
             end
             entry = entries[[index], :]
@@ -492,12 +418,17 @@ function build_dataset_entries(dataset::AbstractDataFrame, tables::AbstractDataF
         end
     end
 
-    entries.identity_to_canonical = Union{Missing, Float64}[_orthologue_identity(
+    entries.identity_to_canonical = Union{Missing, Float64}[_variant_identity(
                                                                 row.details,
                                                                 row.observed_positions)
                                                             for row in eachrow(entries)]
+    entries.variant_region = Union{Missing, String}["residue_labels" in names(entries) ?
+                                                    _variant_region(row.details,
+                                                        _decode_residue_labels(string(row.residue_labels))) :
+                                                    missing
+                                                    for row in eachrow(entries)]
     first_columns = ["protein_disprot_id", "protein_id", "entry_id", "state", "details",
-        "observed_positions", "identity_to_canonical"]
+        "variant_region", "observed_positions", "identity_to_canonical"]
     select!(entries, intersect(first_columns, names(entries)), :)
     sort!(entries, [:protein_disprot_id, :protein_id, :state, :entry_id])
 end
@@ -508,21 +439,22 @@ end
 Definitions of the entry columns added to the derived tables.
 """
 const _DATASET_ENTRY_COLUMN_DEFINITIONS = [
-    "entry_id" => "entry analysed: `protein_id` for the canonical entry (UniProt sequence), `<protein_id>_<variants>` (e.g. `P12345_L27P_A30G`) for a mutation entry, `<protein_id>_orthologue_<n>` for an orthologue entry",
-    "state" => "`canonical` (UniProt sequence), `mutation` (sequence carrying variants seen in PDB structures or BMRB entities on the DisProt binding region ± `BINDING_REGION_FLANK` residues) or `orthologue` (PDB structures / BMRB entities below the identity filter, identical to each other on every UniProt position they both cover; a BMRB orthologue needs at least one free list)",
-    "details" => "variants of the entry on the UniProt numbering (`;`-separated, sorted by position): substitution `L27P`, deletion `L40del`, insertion `40_41insGG`; empty for `canonical`; all the variants of the construct for `orthologue`"
+    "entry_id" => "entry analysed: `protein_id` for the canonical entry (UniProt sequence), `<protein_id>_engineering_<n>` for an engineering mutation",
+    "state" => "`canonical` (UniProt sequence) or `engineering_mutation` (sequence carrying the variants of PDB structures / BMRB entities: those on the DisProt binding region ± `BINDING_REGION_FLANK` residues for a construct passing the identity filter, every variant of the construct for one below it; only the structures / entities carrying exactly the same variants share an entry)",
+    "details" => "variants of the entry on the UniProt numbering (`;`-separated, sorted by position): substitution `L27P`, deletion `L40del`, insertion `40_41insGG`; empty for `canonical`",
+    "variant_region" => "where the variants sit on the DisProt labels: `binding` (all on label 2), `disorder` (label 1), `order` (label 0) or `complete` (in more than one of these regions); empty for `canonical`"
 ]
 
 """
     _OBSERVED_POSITIONS_COLUMN_DEFINITION
 
-Definition of the `observed_positions` column (orthologue entries).
+Definition of the `observed_positions` column (engineering mutations).
 """
-const _OBSERVED_POSITIONS_COLUMN_DEFINITION = "observed_positions" => "`orthologue` entries: UniProt positions covered by their PDB structures / BMRB entities (ranges); empty otherwise"
+const _OBSERVED_POSITIONS_COLUMN_DEFINITION = "observed_positions" => "`engineering_mutation` entries: UniProt positions their PDB structures / BMRB entities cover (ranges); empty for `canonical`"
 
 """
     _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION
 
-Definition of the `identity_to_canonical` column (orthologue entries).
+Definition of the `identity_to_canonical` column (engineering mutations).
 """
-const _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION = "identity_to_canonical" => "`orthologue` entries: identity to the UniProt sequence on `observed_positions`, `(n - v) / n` with `v` the substitutions (including to `X`) and deletions of `details` on these positions; empty otherwise"
+const _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION = "identity_to_canonical" => "`engineering_mutation` entries: identity to the UniProt sequence on `observed_positions`, `(n - v) / n` with `v` the substitutions (including to `X`) and deletions of `details` on these positions; empty otherwise"

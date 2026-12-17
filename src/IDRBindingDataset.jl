@@ -94,9 +94,8 @@ export build_pdb_contacts_table
 export PDB_LABEL_MAX_RESOLUTION
 export build_aggregated_labels_table
 export ENTRY_STATE_CANONICAL
-export ENTRY_STATE_MUTATION
-export ENTRY_STATE_ORTHOLOGUE
-export ORTHOLOGUE_MIN_OVERLAP
+export ENTRY_STATE_ENGINEERING
+export VARIANT_REGIONS
 export build_dataset_entries
 export BMRB_API_URL
 export fetch_bmrb_uniprot_mapping

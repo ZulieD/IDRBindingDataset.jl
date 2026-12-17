@@ -22,12 +22,15 @@ using IDRBindingDataset:
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
 # Dataset entries of 22_chemical_shift_labels.jl: every dataset protein
-# (canonical) plus the mutation entries seen in PDB structures (script 20) or
+# (canonical) plus the engineering mutations seen in PDB structures (script 20) or
 # BMRB entities (script 22), each with its sequence.
 const DEFAULT_DATASET_PATH = normpath(joinpath(
     REPO_ROOT, "data", "derived", "chemical_shift_labels", "dataset_entries.csv.gz"))
 const DEFAULT_INSTANCES_PATH = normpath(joinpath(
     REPO_ROOT, "data", "scratch", "elm", "instances.tsv"))
+# ELM classes index (regexes), to search the instances on variant sequences.
+const DEFAULT_ELMS_INDEX_PATH = normpath(joinpath(
+    REPO_ROOT, "data", "scratch", "elm", "elms_index.tsv"))
 # ELM-derived data stays in scratch (not versioned), like 13_mapping_elm_motifs.jl.
 const DEFAULT_OUTPUT_DIR = normpath(joinpath(
     REPO_ROOT, "data", "scratch", "elm", "slim_labels"))
@@ -42,23 +45,27 @@ function parse_command_line(args)
     settings = ArgParseSettings(
         description = """
 Short linear motif (SLiM) evidence from ELM for each dataset entry, keyed by
-`protein_disprot_id`, `protein_id` and `entry_id` (canonical protein or mutation
-entry; a mutation entry gets the instances of its protein, a mutation may sit
-on the motif that mediates the binding). Only annotated ELM instances validated as
-true positives (`InstanceLogic`, see `--instance_logic`) are used; ELM class
-regexes are not (too many chance matches). `Label_SLiM` is 1 inside an instance
+`protein_disprot_id`, `protein_id` and `entry_id` (canonical protein or
+engineering mutation). Only annotated ELM instances validated as true positives
+(`InstanceLogic`, see `--instance_logic`) are used; ELM class regexes are not
+used to find new motifs (too many chance matches). Instances are searched on
+the sequence of each entry: an engineering mutation keeps an instance of
+its protein that none of its variants touches, and an instance touched by a
+variant only if the ELM class regex (`--elms_index_path`) still matches the
+entry sequence over it (`instances_lost` otherwise; substitutions to X, modified
+or unknown residues, are ignored unless `--x_breaks_motif`). `Label_SLiM` is 1 inside an instance
 lying entirely in a DisProt disordered region (labels 1 or 2), 0 on the other
 DisProt disordered residues and NaN on ordered residues. No disorder
 information. Used as the fifth source of 24_final_labels.jl.
 
-Input: ELM `instances.tsv` downloaded by 11_download_elm.jl. The output stays
+Input: ELM `instances.tsv` and `elms_index.tsv` downloaded by 11_download_elm.jl. The output stays
 in data/scratch/elm (ELM-derived data is not versioned).
 
 Run from repository root:
   julia scripts/23_slim_motifs.jl
 
 Complete example:
-  julia scripts/23_slim_motifs.jl --dataset_path data/derived/chemical_shift_labels/dataset_entries.csv.gz --instances_path data/scratch/elm/instances.tsv --elm_types LIG,DOC,DEG --instance_logic "true positive" --output_dir data/scratch/elm/slim_labels
+  julia scripts/23_slim_motifs.jl --dataset_path data/derived/chemical_shift_labels/dataset_entries.csv.gz --instances_path data/scratch/elm/instances.tsv --elms_index_path data/scratch/elm/elms_index.tsv --elm_types LIG,DOC,DEG --instance_logic "true positive" --output_dir data/scratch/elm/slim_labels
 
 The script activates and instantiates `scripts/Project.toml` internally.
 """,
@@ -73,6 +80,13 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "ELM instances TSV (11_download_elm.jl)."
         arg_type = String
         default = DEFAULT_INSTANCES_PATH
+        "--elms_index_path"
+        help = "ELM classes index TSV with the class regexes (11_download_elm.jl), used to test the instances on the sequences of the engineering mutations."
+        arg_type = String
+        default = DEFAULT_ELMS_INDEX_PATH
+        "--x_breaks_motif"
+        help = "Count substitutions to X (modified / unknown residue) as changes that can break a motif."
+        action = :store_true
         "--elm_types"
         help = "ELM class types used, comma-separated among LIG, DOC, DEG, MOD, CLV, TRG."
         arg_type = String
@@ -91,6 +105,8 @@ The script activates and instantiates `scripts/Project.toml` internally.
     (
         dataset_path = normpath(parsed["dataset_path"]),
         instances_path = normpath(parsed["instances_path"]),
+        elms_index_path = normpath(parsed["elms_index_path"]),
+        ignore_x = !parsed["x_breaks_motif"],
         elm_types = Tuple(uppercase.(strip.(split(parsed["elm_types"], ",";
             keepempty = false)))),
         instance_logic = _parse_excluded_instance_logic(parsed["instance_logic"]),
@@ -112,9 +128,11 @@ function main()
 
     dataset = read_final_dataset_csv(options.dataset_path)
     instances = read_elm_tsv(options.instances_path)
+    elm_index = read_elm_tsv(options.elms_index_path)
 
     table = build_slim_labels_table(dataset, instances;
-        elm_types = options.elm_types, instance_logic = options.instance_logic)
+        elm_types = options.elm_types, instance_logic = options.instance_logic,
+        elm_index = elm_index, ignore_x = options.ignore_x)
     _write_csv_gz(table, output_path)
 
     with_instances = count(>(0), table.n_instances)
@@ -124,24 +142,34 @@ function main()
     _write_artifact_readme(readme_path;
         title = "Short Linear Motif (SLiM) Residue Labels From ELM",
         description = """
-One row per dataset entry (canonical protein or mutation entry of 20_aggregated_labels.jl; a mutation entry gets the instances of its protein). `Label_SLiM` has one value per residue of the
+One row per dataset entry (canonical protein or engineering mutation of
+scripts 20 and 22). Instances are searched on the sequence of each entry: a
+variant entry keeps the instances of its protein that none of its variants
+touches, and an instance touched by a variant only if the ELM class regex still
+matches the entry sequence over it (`instances_lost` otherwise; substitutions to
+X $(options.ignore_x ? "ignored" : "counted")). `Label_SLiM` has one value per residue of the
 UniProt sequence: `1` inside an annotated ELM instance of the protein
 (`InstanceLogic` $(join(options.instance_logic, ", "))) lying entirely in a
 DisProt disordered region (labels `1` or `2`); `0` on the other DisProt
-disordered residues; `NaN` on ordered residues. ELM class regexes are not used.
+disordered residues; `NaN` on ordered residues. ELM class regexes are only
+used to test the annotated instances on variant sequences.
 Only ELM classes of types $(join(options.elm_types, ", ")) are used. There is
 no disorder information in this source. ELM-derived data: kept in scratch, not
 versioned.
 """,
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "23_slim_motifs.jl")),
         inputs = ["Dataset" => _relpath_from_repo(options.dataset_path),
-            "ELM instances" => _relpath_from_repo(options.instances_path)],
+            "ELM instances" => _relpath_from_repo(options.instances_path),
+            "ELM classes index" => _relpath_from_repo(options.elms_index_path)],
         outputs = [DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries",
             "Entries with an ELM instance in a disordered region" => with_instances,
             "Annotated instances" => sum(table.n_instances; init = 0),
+            "Entries losing an instance (variant breaks the motif)" =>
+                count(!ismissing, table.instances_lost),
             "SLiM residues (label 1)" => n_slim_residues],
         parameters = ["ELM class types" => join(options.elm_types, ","),
-            "Kept InstanceLogic" => join(options.instance_logic, ", ")],
+            "Kept InstanceLogic" => join(options.instance_logic, ", "),
+            "Substitutions to X" => options.ignore_x ? "ignored" : "can break a motif"],
         columns = _SLIM_LABELS_COLUMN_DEFINITIONS)
 
     println("SLiM labels written to $(output_path) (entries=$(nrow(table))).")

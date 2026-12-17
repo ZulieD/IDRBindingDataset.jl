@@ -29,7 +29,7 @@ end
     table = build_slim_labels_table(dataset, elm_instances; logger = _ -> nothing)
     @test names(table) == ["protein_disprot_id", "protein_id", "entry_id", "state",
         "details", "n_instances",
-        "instances", "slim_positions", "Label_SLiM"]
+        "instances", "instances_lost", "slim_positions", "Label_SLiM"]
     p1 = table[1, :]
     # Kept: DOC_a 11-13 (binding region) and LIG_b 5-7 (disordered, label 1).
     # Removed: LIG_c false positive, MOD_d type not selected, LIG_e straddles
@@ -57,16 +57,71 @@ end
     @test with_mod.n_instances[2] == 0
     @test isequal(_parse_label_vector(with_mod.Label_SLiM[2]), [NaN, NaN, 0.0, 0.0])
 
-    # Mutation entry (P12A): it gets the instances of its protein.
+    # Mutation entry (P12A), without the ELM classes index: it gets the
+    # instances of its protein (no sequence check).
     entries = DataFrame(protein_id = ["P1", "P1"], protein_disprot_id = ["DP1", "DP1"],
-        entry_id = ["P1_P12A", "P1"], state = ["mutation", "canonical"],
+        entry_id = ["P1_engineering_1", "P1"],
+        state = ["engineering_mutation", "canonical"],
         details = [missing, missing], sequence = [
             "MKTAYIAKRPLAPLAAAA", "MKTAYIAKRPLPPLAAAA"],
         residue_labels = fill("000011112222222000", 2))
     entries.details = Union{Missing, String}["P12A", missing]
     mutant = build_slim_labels_table(entries, elm_instances; logger = _ -> nothing)
-    @test mutant.entry_id == ["P1", "P1_P12A"]
+    @test mutant.entry_id == ["P1", "P1_engineering_1"]
     @test isequal(mutant.details, [missing, "P12A"])
     @test mutant.instances == ["LIG_b:5-7;DOC_a:11-13", "LIG_b:5-7;DOC_a:11-13"]
     @test _parse_label_vector(mutant.Label_SLiM[2])[11:13] == [1.0, 1.0, 1.0]
+
+    # With the class regexes, instances are searched on the entry sequence:
+    # P12A breaks DOC_a (LP. on 11-13, LAP in the mutant); LIG_b (5-7) is not
+    # touched and kept.
+    elm_index = DataFrame(ELMIdentifier = ["DOC_a", "LIG_b"], Regex = ["LP.", "Y.A"])
+    checked = build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
+        logger = _ -> nothing)
+    @test checked.instances == ["LIG_b:5-7;DOC_a:11-13", "LIG_b:5-7"]
+    @test isequal(checked.instances_lost, [missing, "DOC_a:11-13"])
+    @test _parse_label_vector(checked.Label_SLiM[2])[11:13] == [0.0, 0.0, 0.0]
+    # A substitution keeping the motif (P13S: LPS still matches LP.) keeps it.
+    entries.entry_id[1] = "P1_P13S"
+    entries.details[1] = "P13S"
+    entries.sequence[1] = "MKTAYIAKRPLPSLAAAA"
+    @test build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
+        logger = _ -> nothing).instances[2] == "LIG_b:5-7;DOC_a:11-13"
+    # Substitution to X (modified residue): ignored by default, counted with
+    # ignore_x = false.
+    entries.entry_id[1] = "P1_P12X"
+    entries.details[1] = "P12X"
+    entries.sequence[1] = "MKTAYIAKRPLXPLAAAA"
+    @test build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
+        logger = _ -> nothing).instances[2] == "LIG_b:5-7;DOC_a:11-13"
+    @test build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
+        ignore_x = false, logger = _ -> nothing).instances_lost[2] == "DOC_a:11-13"
+    # Orthologue entries are tested the same way.
+    entries.entry_id[1] = "P1_engineering_2"
+    entries.details[1] = "P12A"
+    entries.sequence[1] = "MKTAYIAKRPLAPLAAAA"
+    engineering = build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
+        logger = _ -> nothing)
+    @test engineering.instances_lost[2] == "DOC_a:11-13"
+end
+
+@testitem "Variant sequences and instances on them" begin
+    using Test
+    using IDRBindingDataset: _variant_sequence, _entry_keeps_instance, _parse_variants
+
+    canonical = "MKTAYIAKRP"
+    # Substitution, deletion and insertion; index of each UniProt residue.
+    sequence, index = _variant_sequence(canonical,
+        _parse_variants("K2R;A4del;6_7insGG"))
+    @test sequence == "MRTYIGGAKRP"
+    @test index == [1, 2, 3, 0, 4, 5, 8, 9, 10, 11]
+    variants = _parse_variants("A4del")
+    sequence, index = _variant_sequence(canonical, variants)
+    # Not touched: kept without regex; touched: needs a match over 3-5.
+    @test _entry_keeps_instance(nothing, sequence, index, variants, 6, 8)
+    @test !_entry_keeps_instance(nothing, sequence, index, variants, 3, 5)
+    @test _entry_keeps_instance(r"TY", sequence, index, variants, 3, 5)
+    @test !_entry_keeps_instance(r"TAY", sequence, index, variants, 3, 5)
+    # Entirely deleted.
+    @test !_entry_keeps_instance(r".", sequence, index, variants, 4, 4)
 end

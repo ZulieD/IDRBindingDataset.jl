@@ -11,6 +11,7 @@ import Pkg
 Pkg.activate("scripts")
 Pkg.instantiate()
 
+
 using ArgParse
 using CSV
 using DataFrames
@@ -705,8 +706,331 @@ const _VARIANT_COLUMN_DEFINITIONS = [
     "distance_3d_binding" => "minimal heavy-atom distance (Å) to another DisProt binding residue of the same chain (structure analysis)",
     "structure_status" => "PDB, with --structures: `read`, `residue_not_observed`, `no_structure_file` (no mmCIF/PDB obtained: 3D skipped), `no_sifts`, `no_contact_row` or `read_error`",
     "structure_file" => "PDB, with --structures: format of the coordinates read (`cif` or `pdb`)",
-    "distance_3d_partner" => "minimal heavy-atom distance (Å) to a partner chain (structure analysis)"
+    "distance_3d_partner" => "minimal heavy-atom distance (Å) to a partner chain (structure analysis)",
+    "filter_failures" => "rules of the candidate filter that the difference fails: `contact`, `binding_distance`, `disorder_class` (empty: acceptable)",
+    "filter_pass" => "the difference passes every applicable rule of the candidate filter",
+    "n_failing_variants / failed_rules" => "candidate filter, per record: differences that fail at least one rule and the rules failed",
+    "filter_pass (records)" => "candidate filter: every difference of the record passes (a record without difference passes)"
 ]
+
+# ---------------------------------------------------------------------------
+# Candidate acceptance rules (annex): all-or-nothing filter per record
+# ---------------------------------------------------------------------------
+#
+# Rules proposed to decide which structures / constructs may enter the next
+# analysis. Every difference of a record is tested; a record is kept only when
+# all of its differences pass every applicable rule (one failing residue
+# discards the whole structure / construct). A record without any difference
+# passes trivially.
+#
+#   1. contact           no difference on a disordered residue (DisProt label
+#                        1 or 2) in contact with a partner chain (< 6 A
+#                        between heavy atoms, the cutoff of the
+#                        `contact_positions` of 19_pdb_contacts.jl; with
+#                        --structures, `distance_3d_partner` is used as well).
+#                        Only the contacts of the disordered region count: a
+#                        difference on an ordered residue (label 0) never
+#                        fails this rule, even in contact with a partner.
+#                        PDB only: a BMRB construct has no partner
+#                        coordinates, the rule is not applicable there.
+#   2. binding_distance  within 30 residues (in sequence) of a DisProt binding
+#                        residue (label 2), only a conservative substitution
+#                        is allowed; a difference on a binding residue is at
+#                        distance 0 and follows the same rule. Not applicable
+#                        to a protein without binding residue.
+#   3. disorder_class    on a disordered residue (DisProt label 1, and label 2
+#                        which is disordered as well), only deletion,
+#                        insertion, conservative and non-conservative
+#                        substitutions are allowed (modified residues,
+#                        cysteine engineering, phosphomimetics and
+#                        substitutions to alanine are not).
+#
+# An ordered residue (label 0) is not restricted by class: only rules 1 and 2
+# apply to it. The same class rule can be applied there as well by adding
+# `order_class` to `rules` (`FILTER_ORDER_CLASSES`); the sweep gives what it
+# would change (`with_order_class`).
+
+"Identifiers of the candidate filter rules (see the section comment)."
+const FILTER_RULES = ("contact", "binding_distance", "disorder_class")
+
+"Heavy-atom distance (A) to a partner chain under which no difference is allowed."
+const FILTER_CONTACT_DISTANCE = 6.0
+
+"Distance in sequence (residues) to a DisProt binding residue under which only `FILTER_BINDING_CLASSES` are allowed."
+const FILTER_BINDING_DISTANCE = 30
+
+"Change classes allowed within `FILTER_BINDING_DISTANCE` residues of a DisProt binding residue."
+const FILTER_BINDING_CLASSES = ("conservative",)
+
+"Change classes allowed on a disordered residue (DisProt label 1 or 2)."
+const FILTER_DISORDER_CLASSES = ("deletion", "insertion", "conservative",
+    "non_conservative")
+
+"Change classes allowed on an ordered residue (DisProt label 0), with the optional `order_class` rule."
+const FILTER_ORDER_CLASSES = ("deletion", "insertion", "conservative", "non_conservative")
+
+"`binding_distance` thresholds of the sensitivity sweep (rule 2)."
+const FILTER_BINDING_DISTANCES = (0, 3, 5, 10, 20, 30, 50)
+
+"""
+    variant_filter_failures(row; rules = FILTER_RULES,
+        contact_distance = FILTER_CONTACT_DISTANCE,
+        binding_distance = FILTER_BINDING_DISTANCE,
+        binding_classes = FILTER_BINDING_CLASSES,
+        disorder_classes = FILTER_DISORDER_CLASSES,
+        order_classes = FILTER_ORDER_CLASSES)::Vector{String}
+
+Rules of the candidate filter that one difference fails (see the section
+comment); an empty vector means the difference is acceptable. `rules`
+restricts the rules evaluated (sensitivity analysis).
+"""
+function variant_filter_failures(row; rules = FILTER_RULES,
+        contact_distance::Real = FILTER_CONTACT_DISTANCE,
+        binding_distance::Real = FILTER_BINDING_DISTANCE,
+        binding_classes = FILTER_BINDING_CLASSES,
+        disorder_classes = FILTER_DISORDER_CLASSES,
+        order_classes = FILTER_ORDER_CLASSES)::Vector{String}
+    failures = String[]
+    # 1. In contact with a partner chain, on a disordered residue (PDB only):
+    # the contacts of the ordered part of the protein are not relevant here.
+    if "contact" in rules && row.residue_label >= _RESIDUE_LABEL_DISORDERED
+        contact = hasproperty(row, :in_contact) && coalesce(row.in_contact, false)
+        close_to_partner = hasproperty(row, :distance_3d_partner) &&
+                           !ismissing(row.distance_3d_partner) &&
+                           row.distance_3d_partner < contact_distance
+        (contact || close_to_partner) && push!(failures, "contact")
+    end
+    # 2. Close in sequence to a DisProt binding residue: conservative only.
+    if "binding_distance" in rules && !ismissing(row.distance_to_binding) &&
+       row.distance_to_binding < binding_distance &&
+       !(row.change_class in binding_classes)
+        push!(failures, "binding_distance")
+    end
+    # 3-4. Change class allowed in the region (label 2 is disordered as well).
+    if row.residue_label >= _RESIDUE_LABEL_DISORDERED
+        "disorder_class" in rules && !(row.change_class in disorder_classes) &&
+            push!(failures, "disorder_class")
+    else
+        "order_class" in rules && !(row.change_class in order_classes) &&
+            push!(failures, "order_class")
+    end
+    failures
+end
+
+"Key of a record: source, protein and record identifier (PDB entries lowercased)."
+_record_key(source, protein_id, record_id) = (String(source), String(protein_id),
+    lowercase(String(record_id)))
+
+"""
+    apply_variant_filter(variants, records; rules = FILTER_RULES, kwargs...)
+
+Apply the candidate filter to every difference of `variants` and to every
+record of `records` (`source`, `protein_id`, `record_id`, ...: the structures /
+constructs that reach this stage, including those without any difference).
+
+Returns `(variants, records, rules_table)`:
+
+- `variants`: a copy of `variants` with `filter_failures` (`;`-separated rules
+  that the difference fails) and `filter_pass`;
+- `records`: a copy of `records` with `n_variants`, `n_failing_variants`,
+  `failed_rules` and `filter_pass` (a record without difference passes);
+- `rules_table`: differences and records failing each rule, per source.
+"""
+function apply_variant_filter(variants::AbstractDataFrame, records::AbstractDataFrame;
+        rules = FILTER_RULES, kwargs...)
+    failures = nrow(variants) == 0 ? Vector{String}[] :
+               [variant_filter_failures(row; rules = rules, kwargs...)
+                for row in eachrow(variants)]
+    out_variants = copy(variants)
+    out_variants.filter_failures = join.(failures, ";")
+    out_variants.filter_pass = isempty(failures) ? Bool[] : isempty.(failures)
+
+    # Per record: failing differences and the rules they fail.
+    by_record = Dict{Tuple{String, String, String}, Vector{Int}}()
+    for i in 1:nrow(variants)
+        key = _record_key(variants.source[i], variants.protein_id[i],
+            variants.record_id[i])
+        push!(get!(by_record, key, Int[]), i)
+    end
+    out_records = copy(records)
+    n_variants = zeros(Int, nrow(records))
+    n_failing = zeros(Int, nrow(records))
+    failed_rules = fill("", nrow(records))
+    for (i, record) in enumerate(eachrow(records))
+        indices = get(by_record,
+            _record_key(record.source, record.protein_id, record.record_id), Int[])
+        n_variants[i] = length(indices)
+        bad = [j for j in indices if !isempty(failures[j])]
+        n_failing[i] = length(bad)
+        failed_rules[i] = join(sort(unique(vcat(failures[bad]...))), ";")
+    end
+    out_records.n_variants = n_variants
+    out_records.n_failing_variants = n_failing
+    out_records.failed_rules = failed_rules
+    out_records.filter_pass = n_failing .== 0
+
+    # Counts per rule and per source.
+    rows = NamedTuple[]
+    for source in sort(unique(records.source))
+        variant_mask = nrow(variants) == 0 ? Bool[] : variants.source .== source
+        record_mask = records.source .== source
+        for rule in vcat(collect(rules), "any")
+            fails(list) = rule == "any" ? !isempty(list) : rule in list
+            n_differences = count(fails, failures[variant_mask])
+            n_records = count(r -> rule == "any" ? !r.filter_pass :
+                              rule in split(r.failed_rules, ";"),
+                eachrow(out_records[record_mask, :]))
+            push!(rows,
+                (source = source, rule = rule, differences = sum(variant_mask),
+                    differences_failing = n_differences,
+                    records = count(record_mask),
+                    records_failing = n_records))
+        end
+    end
+    (variants = out_variants, records = out_records, rules_table = DataFrame(rows))
+end
+
+"""
+    sweep_variant_filter(variants, records; binding_distances = FILTER_BINDING_DISTANCES,
+        kwargs...)
+
+Records kept per source for several `binding_distance` thresholds (rule 2, the
+other rules unchanged) and for each rule set of a leave-one-out analysis (all
+rules, each rule removed in turn, each rule alone).
+"""
+function sweep_variant_filter(variants::AbstractDataFrame, records::AbstractDataFrame;
+        binding_distances = FILTER_BINDING_DISTANCES, kwargs...)::DataFrame
+    rows = NamedTuple[]
+    sets = vcat(["all" => collect(FILTER_RULES)],
+        ["with_order_class" => vcat(collect(FILTER_RULES), "order_class")],
+        ["without_$(rule)" => [r for r in FILTER_RULES if r != rule]
+         for rule in FILTER_RULES],
+        ["only_$(rule)" => [rule] for rule in FILTER_RULES],
+        ["none" => String[]])
+    for (name, rule_set) in sets, distance in binding_distances
+        # The distance only changes rule 2.
+        (distance == FILTER_BINDING_DISTANCE || "binding_distance" in rule_set) || continue
+        result = apply_variant_filter(variants, records; rules = rule_set,
+            binding_distance = distance, kwargs...)
+        for source in sort(unique(records.source))
+            mask = result.records.source .== source
+            kept = result.records[mask, :]
+            push!(rows,
+                (rule_set = name, binding_distance = distance, source = source,
+                    records = count(mask), records_kept = count(kept.filter_pass),
+                    records_filtered_out = count(.!kept.filter_pass),
+                    records_without_difference = count(kept.n_variants .== 0),
+                    proteins_kept = length(unique(kept.protein_id[kept.filter_pass])),
+                    proteins = length(unique(kept.protein_id))))
+        end
+    end
+    DataFrame(rows)
+end
+
+"Plots of the candidate filter: records kept, rules failed, sensitivity to rule 2."
+function filter_plots(record_table, rules_table, sweep, plot_dir)
+    mkpath(plot_dir)
+    sources = sort(unique(record_table.source))
+    kept = [count(record_table.filter_pass[record_table.source .== s]) for s in sources]
+    out = [count(.!record_table.filter_pass[record_table.source .== s]) for s in sources]
+    panel1 = plot(; title = "Records kept by the candidate filter",
+        ylabel = "records", framestyle = :box, legend = :topleft,
+        ylims = (0, 1.2 * max(maximum(kept .+ out), 1)))
+    bar!(panel1, 1:length(sources), kept .+ out; fillrange = kept, color = :firebrick,
+        label = "filtered out", linecolor = :white)
+    bar!(panel1, 1:length(sources), kept; color = :seagreen, label = "kept",
+        linecolor = :white)
+    for (i, (k, o)) in enumerate(zip(kept, out))
+        annotate!(panel1, i, k / 2, text(string(k), 8, :white, :center))
+        annotate!(panel1, i, k + o / 2, text(string(o), 8, :white, :center))
+    end
+    xticks!(panel1, 1:length(sources), uppercase.(sources))
+
+    labels = [r for r in FILTER_RULES]
+    failing = Dict(source => [only(rules_table[(rules_table.source .== source) .&
+                                               (rules_table.rule .== rule),
+                                      :differences_failing]) for rule in labels]
+    for source in sources)
+    panel2 = plot(; title = "Differences failing each rule", ylabel = "differences",
+        framestyle = :box, legend = :topleft, xrotation = 20,
+        ylims = (0, 1.2 * max(maximum(maximum.(values(failing)); init = 0), 1)))
+    width = 0.8 / max(length(sources), 1)
+    for (k, source) in enumerate(sources)
+        values = failing[source]
+        x = (1:length(labels)) .- 0.4 .+ (k - 0.5) * width
+        bar!(panel2, x, values; bar_width = width, label = uppercase(source),
+            linecolor = :white)
+        for (xi, v) in zip(x, values)
+            annotate!(panel2, xi, v, text(string(v), 7, :center, :bottom))
+        end
+    end
+    xticks!(panel2, 1:length(labels), labels)
+
+    panel3 = plot(; title = "Rule 2: records kept per distance to a binding residue",
+        xlabel = "distance to a DisProt binding residue below which only " *
+                 "$(join(FILTER_BINDING_CLASSES, " / ")) is allowed (residues)",
+        ylabel = "records kept", framestyle = :box, legend = :topright)
+    for source in sources
+        rows = sort(sweep[(sweep.rule_set .== "all") .& (sweep.source .== source), :],
+            :binding_distance)
+        nrow(rows) == 0 && continue
+        plot!(panel3, rows.binding_distance, rows.records_kept; marker = :circle,
+            label = uppercase(source))
+    end
+    vline!(panel3, [FILTER_BINDING_DISTANCE]; color = :black, ls = :dash,
+        label = "$(FILTER_BINDING_DISTANCE) residues")
+    savefig(plot(panel1, panel2, panel3; layout = (1, 3), size = (1600, 480),
+            bottom_margin = 12Plots.mm, left_margin = 8Plots.mm, titlefontsize = 9),
+        joinpath(plot_dir, "candidate_filter.png"))
+    nothing
+end
+
+"Terminal summary of the candidate filter."
+function print_filter_summary(record_table, rules_table, sweep, variant_table)
+    println("\n", "="^70, "\nCandidate filter (all the differences of a record must pass)\n", "="^70)
+    println("Rules: 1. no difference on a disordered residue in contact (< $(FILTER_CONTACT_DISTANCE) A) with a partner (PDB only)")
+    println("       2. within $(FILTER_BINDING_DISTANCE) residues of a DisProt binding residue: only $(join(FILTER_BINDING_CLASSES, ", "))")
+    println("       3. disordered residues (label 1-2): only $(join(FILTER_DISORDER_CLASSES, ", "))")
+    println("       (ordered residues, label 0: no restriction by class; see the")
+    println("        `with_order_class` row of the leave-one-out for that variant)")
+    for source in sort(unique(record_table.source))
+        rows = record_table[record_table.source .== source, :]
+        with = rows[rows.n_variants .> 0, :]
+        kept = count(rows.filter_pass)
+        println("\n", uppercase(source), ": ", nrow(rows), " records considered, ",
+            nrow(rows) - nrow(with), " without any difference")
+        println("  kept          ", lpad(kept, 7), "  (",
+            round(100kept / max(nrow(rows), 1); digits = 1), " %)")
+        println("  filtered out  ", lpad(nrow(rows) - kept, 7), "  (",
+            round(100 * (nrow(rows) - kept) / max(nrow(rows), 1); digits = 1), " %)")
+        nrow(with) > 0 && println("  of the records with at least one difference: ",
+            count(with.filter_pass), " / ", nrow(with), " kept")
+        proteins = length(unique(rows.protein_id))
+        proteins_kept = length(unique(rows.protein_id[rows.filter_pass]))
+        println("  proteins with at least one record kept: ", proteins_kept, " / ",
+            proteins, " (", proteins - proteins_kept, " lose every record)")
+        println("  differences failing each rule (a difference can fail several):")
+        for row in eachrow(rules_table[rules_table.source .== source, :])
+            println("    ", rpad(row.rule, 18), lpad(row.differences_failing, 8),
+                " differences   ", lpad(row.records_failing, 7), " records")
+        end
+        if "reason" in names(rows)
+            filtered = rows[.!rows.filter_pass .& .!ismissing.(rows.reason), :]
+            nrow(filtered) > 0 && print_counts("  Script 20 reason of the records filtered out:",
+                filtered.reason)
+        end
+    end
+    println("\nSensitivity (records kept):")
+    show(stdout, MIME("text/plain"),
+        unstack(sweep[sweep.rule_set .== "all", :], :binding_distance, :source,
+            :records_kept); allrows = true, allcols = true)
+    println("\nLeave-one-out at $(FILTER_BINDING_DISTANCE) residues (records kept):")
+    show(stdout, MIME("text/plain"),
+        unstack(sweep[sweep.binding_distance .== FILTER_BINDING_DISTANCE, :],
+            :rule_set, :source, :records_kept); allrows = true, allcols = true)
+    println()
+    nothing
+end
 
 # ===========================================================================
 # Script
@@ -745,6 +1069,14 @@ Outputs (data/scratch/variant_analysis):
   per rule;
 - `classification_template.csv`: records with differences outside the
   binding region, with empty `decision` / `comment` columns to fill;
+- `candidate_filter_records.csv.gz`, `candidate_filter_rules.csv.gz` and
+  `candidate_filter_sweep.csv.gz`: candidate acceptance rules (no difference on
+  a disordered residue in contact with a partner, only conservative changes
+  within 30 residues of a DisProt binding residue,
+  and on a disordered residue only deletion, insertion, conservative or
+  non-conservative changes, so no modified residue, cysteine engineering,
+  phosphomimetic or substitution to alanine), a record being kept only when all
+  of its differences pass;
 - `plots/`: summary figures; `examples/<class>/`: per-record tracks for the
   visual classification (DisProt labels, observed segment, contacts,
   differences coloured by class).
@@ -1095,8 +1427,9 @@ function main()
     end
 
     # NMR differences.
-    records_nmr = DataFrame(source = String[], protein_id = String[], record_id = String[],
-        identity = Float64[])
+    records_nmr = DataFrame(source = String[], protein_disprot_id = String[],
+        protein_id = String[], record_id = String[], reason = Union{Missing, String}[],
+        entry_id = Union{Missing, String}[], identity = Float64[])
     if !options["no_nmr"] && isfile(options["bmrb_mapping_path"])
         mapping = read_table(options["bmrb_mapping_path"],
             Dict(:protein_disprot_id => String, :protein_id => String,
@@ -1112,23 +1445,27 @@ function main()
         nrow(nmr) > 0 && (variants = vcat(variants, nmr; cols = :union))
         ok = unique(
             mapping[coalesce.(mapping.status, "") .== "ok",
-                [:protein_id, :bmrb_id, :entity_identity]],
+                [:protein_disprot_id, :protein_id, :bmrb_id, :entity_identity]],
             [:protein_id, :bmrb_id])
-        records_nmr = DataFrame(source = "nmr", protein_id = ok.protein_id,
-            record_id = ok.bmrb_id, identity = coalesce.(ok.entity_identity, NaN))
+        records_nmr = DataFrame(source = "nmr",
+            protein_disprot_id = ok.protein_disprot_id, protein_id = ok.protein_id,
+            record_id = ok.bmrb_id, reason = missing, entry_id = missing,
+            identity = coalesce.(ok.entity_identity, NaN))
     end
 
     records = summarize_variant_records(variants)
 
     # Rule simulation: PDB pairs past the status / quality filters, NMR entries.
-    pdb_records = DataFrame(source = String[], protein_id = String[], record_id = String[],
-        identity = Float64[])
+    pdb_records = DataFrame(source = String[], protein_disprot_id = String[],
+        protein_id = String[], record_id = String[], reason = Union{Missing, String}[],
+        entry_id = Union{Missing, String}[], identity = Float64[])
     if pdb_log !== nothing
         identity = Dict((String(r.protein_id), lowercase(String(r.PDB))) => r.identity
         for r in eachrow(contacts))
         past = pdb_log[in.(pdb_log.reason, Ref(SIMULATED_PDB_REASONS)), :]
-        pdb_records = DataFrame(source = "pdb", protein_id = past.protein_id,
-            record_id = past.PDB,
+        pdb_records = DataFrame(source = "pdb",
+            protein_disprot_id = past.protein_disprot_id, protein_id = past.protein_id,
+            record_id = past.PDB, reason = past.reason, entry_id = past.entry_id,
             identity = [coalesce(get(identity, (p, lowercase(e)), NaN), NaN)
                         for (p, e) in zip(past.protein_id, past.PDB)])
     end
@@ -1140,6 +1477,22 @@ function main()
                   for (source, recs) in (("pdb", pdb_records), ("nmr", records_nmr))
                   if nrow(recs) > 0]...)
 
+    # Candidate filter: all the differences of a record must pass every rule.
+    all_records = vcat(pdb_records, records_nmr; cols = :union)
+    # Fallback: a source without record list (no PDB log, ...) is represented by
+    # the records that have at least one difference.
+    for source in setdiff(unique(variants.source), unique(all_records.source))
+        rows = unique(variants[variants.source .== source,
+                [:source, :protein_disprot_id, :protein_id, :record_id, :identity]],
+            [:protein_id, :record_id])
+        all_records = vcat(all_records, rows; cols = :union)
+    end
+    filtered = apply_variant_filter(variants, all_records)
+    variants = filtered.variants
+    filter_records = filtered.records
+    filter_rules = filtered.rules_table
+    filter_sweep = sweep_variant_filter(variants, all_records)
+
     template = records[(records.n_variants .- records.n_binding) .> 0, :]
     template = hcat(template,
         DataFrame(decision = fill("", nrow(template)), comment = fill("", nrow(template))))
@@ -1147,9 +1500,14 @@ function main()
     _write_csv_gz(variants, joinpath(output_dir, "variants.csv.gz"))
     _write_csv_gz(records, joinpath(output_dir, "records.csv.gz"))
     _write_csv_gz(rules, joinpath(output_dir, "rule_simulation.csv.gz"))
+    _write_csv_gz(filter_records, joinpath(output_dir, "candidate_filter_records.csv.gz"))
+    _write_csv_gz(filter_rules, joinpath(output_dir, "candidate_filter_rules.csv.gz"))
+    _write_csv_gz(filter_sweep, joinpath(output_dir, "candidate_filter_sweep.csv.gz"))
     CSV.write(joinpath(output_dir, "classification_template.csv"), template)
     summary_plots(variants, records, rules, joinpath(output_dir, "plots");
         structures = options["structures"])
+    filter_plots(filter_records, filter_rules, filter_sweep,
+        joinpath(output_dir, "plots"))
     n_examples = example_plots(variants, records, dataset, contacts,
         joinpath(output_dir, "examples"), options["n_examples"])
 
@@ -1171,6 +1529,7 @@ function main()
                 collect(skipmissing(table.pdb_residue[table.change_class .== "modified_residue"])))
         end
     end
+    print_filter_summary(filter_records, filter_rules, filter_sweep, variants)
     println("\nRule simulation (flank $(flank)):")
     show(stdout, MIME("text/plain"),
         rules[rules.flank .== flank, :]; allrows = true, allcols = true)
@@ -1191,6 +1550,18 @@ X + within $(window) residues of the end of the observed segment, `engineered`
 `classification_template.csv` lists the records with differences outside the
 binding region with empty `decision` / `comment` columns. `plots/` holds the
 summary figures and `examples/<class>/` the per-record tracks.
+
+`candidate_filter_*.csv.gz` apply the candidate acceptance rules: no difference
+on a disordered residue in contact (< $(FILTER_CONTACT_DISTANCE) A) with a
+partner chain (PDB only; the contacts of the ordered part do not count), only
+$(join(FILTER_BINDING_CLASSES, " / ")) changes within
+$(FILTER_BINDING_DISTANCE) residues of a DisProt binding residue, and only $(join(FILTER_DISORDER_CLASSES, " / ")) changes on a
+disordered residue (DisProt label 1 or 2; an ordered residue is not restricted
+by class). A record is kept only when all of its differences pass every
+applicable rule; a record without difference passes.
+`candidate_filter_sweep.csv.gz` gives the sensitivity to the distance of rule 2,
+what each rule costs on its own (leave-one-out) and what applying the class
+rule to the ordered residues as well would change (`with_order_class`).
 """,
         script_relpath = _relpath_from_repo(@__FILE__),
         inputs = ["Dataset" => _relpath_from_repo(options["dataset_path"]),
@@ -1201,6 +1572,10 @@ summary figures and `examples/<class>/` the per-record tracks.
             "records.csv.gz" => "$(nrow(records)) records",
             "rule_simulation.csv.gz" => "$(nrow(rules)) rules",
             "classification_template.csv" => "$(nrow(template)) records",
+            "candidate_filter_records.csv.gz" =>
+                "$(count(filter_records.filter_pass)) / $(nrow(filter_records)) records kept",
+            "candidate_filter_rules.csv.gz" => "differences and records failing each rule",
+            "candidate_filter_sweep.csv.gz" => "$(nrow(filter_sweep)) rule sets / thresholds",
             "examples/" => "$(n_examples) track plots"],
         parameters = ["Binding flank (residues)" => flank,
             "Terminus window (residues)" => window,

@@ -112,22 +112,24 @@ end
 
     # Canonical P1 and its mutation entry T3G (same DisProt labels).
     entries = DataFrame(protein_id = ["P1", "P1"], protein_disprot_id = ["DP1", "DP1"],
-        entry_id = ["P1", "P1_T3G"], state = ["canonical", "mutation"],
+        entry_id = ["P1", "P1_engineering_1"],
+        state = ["canonical", "engineering_mutation"],
         details = Union{Missing, String}[missing, "T3G"], sequence = ["MKTA", "MKGA"],
         residue_labels = ["0122", "0122"])
     uniprot = DataFrame(protein_id = ["P1"], residues_binding_in_uniprot = ["3"])
     # PDB labels per entry: no contact (canonical), contacts (mutation).
-    aggregated = DataFrame(protein_id = ["P1", "P1"], entry_id = ["P1", "P1_T3G"],
+    aggregated = DataFrame(
+        protein_id = ["P1", "P1"], entry_id = ["P1", "P1_engineering_1"],
         Label_PDB_binding = ["[NaN,NaN,0.0,0.0]", "[NaN,NaN,1.0,1.0]"])
     nmr = DataFrame(protein_id = String[], Label_chemical_shift_disorder = String[],
         Label_chemical_shift_binding = String[])
-    slim = DataFrame(protein_id = ["P1", "P1"], entry_id = ["P1", "P1_T3G"],
+    slim = DataFrame(protein_id = ["P1", "P1"], entry_id = ["P1", "P1_engineering_1"],
         Label_SLiM = fill("[NaN,0.0,0.0,0.0]", 2))
 
     result = build_final_labels_table(entries, uniprot, aggregated, nmr, slim)
     table = result.table
-    @test table.entry_id == ["P1", "P1_T3G"]
-    @test table.state == ["canonical", "mutation"]
+    @test table.entry_id == ["P1", "P1_engineering_1"]
+    @test table.state == ["canonical", "engineering_mutation"]
     # Canonical, residue 3: DisProt 1, UniProt 1, PDB 0, SLiM 0 -> 2/4; residue 4:
     # DisProt 1, PDB 0, SLiM 0 -> 1/3.
     @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[1]),

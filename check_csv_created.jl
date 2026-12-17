@@ -8,6 +8,7 @@
 #SBATCH --output=check_csv_created.jl.o%j.out
 =#
 import Pkg; Pkg.activate("scripts"); Pkg.instantiate()
+
 # Check the CSVs created by the pipeline: print example rows of every table
 # (DisProt, PDB mapping, UniProt, PDB contacts, aggregated labels, dataset
 # entries, BMRB mapping, chemical shift labels, SLiMs, final labels), count rows
@@ -18,8 +19,9 @@ import Pkg; Pkg.activate("scripts"); Pkg.instantiate()
 # mutants with their canonical entry) and the orthologue entries (constructs
 # below the identity filter, identical on their overlap: variants, covered
 # positions, identity to the canonical sequence, origin PDB / NMR, filtered
-# candidates and why, examples), and checks that every Label_* column is a
-# separate disorder or binding label in [0, 1].
+# candidates and why, examples), the SLiM instances lost by the variant
+# entries (motif broken on their sequence), and checks that every Label_*
+# column is a separate disorder or binding label in [0, 1].
 #
 # The rows shown are the first rows WITHOUT missing value, so that every column
 # is filled; when a table has fewer complete rows, the rows with the fewest
@@ -36,6 +38,9 @@ using IDRBindingDataset: _parse_variants, _parse_label_vector
 
 const N_ROWS = isempty(ARGS) ? 5 : parse(Int, ARGS[1])
 const MAX_CELL_WIDTH = 40   # long cells (label vectors) are cut at this width
+# PDB/UniProt (and BMRB entity) identity filter of the pipeline: below it a
+# construct is an engineering mutation of its own, never the canonical entry.
+const MIN_IDENTITY = 0.95
 # Columns whose values are categories: the number of rows per value is printed.
 const CATEGORY_COLUMNS = [
     "quality_category", "status", "reason", "state", "used", "sources"]
@@ -47,12 +52,12 @@ const CSV_FILES = [
     "PDB contacts" => "data/derived/pdb_contacts/pdb_contacts.csv.gz",
     "Aggregated labels" => "data/derived/aggregated_labels/aggregated_labels.csv.gz",
     "Aggregated labels PDB log" => "data/derived/aggregated_labels/aggregated_labels_pdb_log.csv.gz",
-    "Dataset entries (PDB mutations, script 20)" => "data/derived/aggregated_labels/dataset_entries.csv.gz",
+    "Dataset entries (PDB engineering mutations, script 20)" => "data/derived/aggregated_labels/dataset_entries.csv.gz",
     "DisProt -> BMRB mapping" => "data/derived/disprot_bmrb_mapping/disprot_bmrb_mapping.csv.gz",
     "Chemical shift labels" => "data/derived/chemical_shift_labels/chemical_shift_labels.csv.gz",
     "Chemical shift lists" => "data/derived/chemical_shift_labels/chemical_shift_lists.csv.gz",
     "Chemical shift free/bound comparisons" => "data/derived/chemical_shift_labels/chemical_shift_comparisons.csv.gz",
-    "Dataset entries (PDB + NMR mutations, script 22)" => "data/derived/chemical_shift_labels/dataset_entries.csv.gz",
+    "Dataset entries (PDB + NMR engineering mutations, script 22)" => "data/derived/chemical_shift_labels/dataset_entries.csv.gz",
     "SLiM labels (ELM)" => "data/scratch/elm/slim_labels/slim_labels.csv.gz",
     "Final labels" => "data/derived/final_labels/final_labels.csv.gz",
     "Final label sources" => "data/derived/final_labels/final_labels_sources.csv.gz"
@@ -67,8 +72,8 @@ const PDB_LOG_PATH = "data/derived/aggregated_labels/aggregated_labels_pdb_log.c
 const SLIM_PATH = "data/scratch/elm/slim_labels/slim_labels.csv.gz"
 const FINAL_PATH = "data/derived/final_labels/final_labels.csv.gz"
 const FINAL_SOURCES_PATH = "data/derived/final_labels/final_labels_sources.csv.gz"
-# Dataset entries: the file of script 22 (PDB + NMR mutation entries) when it
-# exists, otherwise the one of script 20 (PDB mutation entries only).
+# Dataset entries: the file of script 22 (PDB + NMR engineering mutations) when
+# it exists, otherwise the one of script 20 (PDB engineering mutations only).
 const ENTRIES_PATHS = ["data/derived/chemical_shift_labels/dataset_entries.csv.gz",
     "data/derived/aggregated_labels/dataset_entries.csv.gz"]
 # Criteria that can reject a comparison; field and spectrometer are information only.
@@ -181,28 +186,31 @@ function show_nmr_summary()
 end
 
 # ---------------------------------------------------------------------------
-# Canonical / mutation entries
+# Canonical / engineering mutation entries
 # ---------------------------------------------------------------------------
 
 "Read a CSV with every column as text, or `nothing` when the file is missing."
 read_text_csv(path) = isfile(path) ? DataFrame(CSV.File(path; types = String)) : nothing
 
-"`true` for a mutation entry (`state` column, or `entry_id` different from `protein_id`)."
+const ENGINEERING = "engineering_mutation"
+
+"""
+`true` for an engineering mutation (`state` column, or `entry_id` different
+from `protein_id`).
+"""
 function is_mutation(row)
-    "state" in names(parent(row)) ? coalesce(row.state, "") == "mutation" :
+    "state" in names(parent(row)) ? coalesce(row.state, "") == ENGINEERING :
     coalesce(row.entry_id, row.protein_id) != row.protein_id
 end
 
-"Kind of the entry of a log row: canonical, mutation or orthologue (from `entry_id`)."
+"Kind of the entry of a log row: canonical or engineering (from `entry_id`)."
 function entry_kind(row)
-    id = coalesce(row.entry_id, "")
-    id == row.protein_id ? "canonical" :
-    occursin("_orthologue_", id) ? "orthologue" : "mutation"
+    coalesce(row.entry_id, "") == row.protein_id ? "canonical" : "engineering"
 end
 
-"Number of mutation entries per protein, as a sorted `protein => n` vector."
+"Number of engineering mutations per protein, as a sorted `protein => n` vector."
 function mutation_entries_per_protein(entries)
-    mutants = entries[coalesce.(entries.state, "") .== "mutation", :]
+    mutants = entries[coalesce.(entries.state, "") .== ENGINEERING, :]
     counts = combine(groupby(mutants, [:protein_disprot_id, :protein_id]), nrow => :n,
         :details => (d -> join(d, " | ")) => :details)
     sort!(counts, [:n, :protein_id]; rev = [true, false])
@@ -239,7 +247,7 @@ function entry_vector(table, entry_id, column)
     ismissing(value) ? nothing : _parse_label_vector(value)
 end
 
-"Residue-level comparison of a mutation entry with its canonical entry."
+"Residue-level comparison of an engineering mutation with its canonical entry."
 function show_mutation_example(entry, canonical, tables)
     variants = _parse_variants(entry.details)
     labels = [parse(Int, c) for c in canonical.residue_labels]
@@ -280,9 +288,9 @@ function show_mutation_example(entry, canonical, tables)
     end
 end
 
-"Summary of the canonical / mutation entries along the pipeline."
+"Summary of the canonical / engineering mutation entries along the pipeline."
 function show_mutation_summary()
-    println("\n", "="^80, "\nCanonical / mutation entries\n", "="^80)
+    println("\n", "="^80, "\nCanonical / engineering mutation entries\n", "="^80)
     path = findfirst(isfile, ENTRIES_PATHS)
     if path === nothing
         println("Dataset entries not found: ", join(ENTRIES_PATHS, ", "))
@@ -291,24 +299,33 @@ function show_mutation_summary()
     entries = read_text_csv(ENTRIES_PATHS[path])
     println("Dataset entries: ", ENTRIES_PATHS[path])
     canonical = entries[coalesce.(entries.state, "") .== "canonical", :]
-    mutants = entries[coalesce.(entries.state, "") .== "mutation", :]
-    println("Entries: ", nrow(entries), " (canonical: ", nrow(canonical), ", mutation: ",
-        nrow(mutants), ")")
+    mutants = entries[coalesce.(entries.state, "") .== ENGINEERING, :]
+    println("Entries: ", nrow(entries), " (canonical: ", nrow(canonical),
+        ", engineering mutation: ", nrow(mutants), ")")
 
-    # Proteins with mutation entries.
+    # Region of the variants (variant_region column).
+    if nrow(mutants) > 0 && "variant_region" in names(mutants)
+        println("\nRegion of the variants (variant_region):")
+        print_counts(
+            [region => count(==(region), coalesce.(mutants.variant_region, ""))
+             for region in ("binding", "disorder", "order", "complete")], nrow(mutants))
+    end
+
+    # Proteins with engineering mutations.
     per_protein = mutation_entries_per_protein(entries)
     n_proteins = length(unique(canonical.protein_id))
-    println("\nProteins with at least one mutation entry: ", nrow(per_protein), " / ",
+    println(
+        "\nProteins with at least one engineering mutation: ", nrow(per_protein), " / ",
         n_proteins, " (", round(100 * nrow(per_protein) / max(n_proteins, 1); digits = 1),
         " %)")
     if nrow(per_protein) > 0
-        println("Mutation entries per protein (proteins with mutations): mean ",
+        println("Engineering mutations per protein (proteins with variants): mean ",
             round(mean(per_protein.n); digits = 2), ", median ", median(per_protein.n),
             ", max ", maximum(per_protein.n))
         println("Mean over all proteins: ", round(nrow(mutants) / max(n_proteins, 1);
             digits = 3))
-        print_distribution(per_protein.n, nrow(per_protein); unit = " mutation entries")
-        println("Proteins with the most mutation entries:")
+        print_distribution(per_protein.n, nrow(per_protein); unit = " engineering mutations")
+        println("Proteins with the most engineering mutations:")
         for row in first(eachrow(per_protein), 10)
             details = length(row.details) > 90 ? first(row.details, 87) * "..." :
                       row.details
@@ -317,13 +334,13 @@ function show_mutation_summary()
         end
     end
 
-    # Variants of the mutation entries.
+    # Variants of the engineering mutations.
     if nrow(mutants) > 0
         variants = [_parse_variants(d) for d in mutants.details]
         all_variants = reduce(vcat, variants)
         n_variants = length.(variants)
         println(
-            "\nVariants per mutation entry: mean ", round(mean(n_variants); digits = 2),
+            "\nVariants per engineering mutation: mean ", round(mean(n_variants); digits = 2),
             ", median ", median(n_variants), ", max ", maximum(n_variants))
         print_distribution(n_variants, nrow(mutants); last = 4, unit = " variant(s)")
         println("Variants by kind (", length(all_variants), " in total):")
@@ -335,7 +352,7 @@ function show_mutation_summary()
                 "deletions" => count(v -> v.kind == :deletion, all_variants),
                 "insertions" => count(v -> v.kind == :insertion, all_variants)],
             length(all_variants))
-        println("Mutation entries with an indel: ",
+        println("Engineering mutations with an indel: ",
             count(vs -> any(v -> v.kind != :substitution, vs), variants))
         on_binding = 0
         for (row, vs) in zip(eachrow(mutants), variants)
@@ -348,13 +365,13 @@ function show_mutation_summary()
             length(all_variants), " (others on the ± flank)")
     end
 
-    # Origin of the mutation entries.
+    # Origin of the engineering mutations.
     aggregated = read_text_csv(AGGREGATED_PATH)
     chemical_shift = read_text_csv(CS_LABELS_PATH)
     mutation_ids(t) = t === nothing || !("state" in names(t)) ? Set{String}() :
-                      Set(String.(t.entry_id[coalesce.(t.state, "") .== "mutation"]))
+                      Set(String.(t.entry_id[coalesce.(t.state, "") .== ENGINEERING]))
     pdb_ids, nmr_ids = mutation_ids(aggregated), mutation_ids(chemical_shift)
-    println("\nOrigin of the mutation entries:")
+    println("\nOrigin of the engineering mutations:")
     print_counts(
         [
             "PDB only (script 20)" => length(setdiff(pdb_ids, nmr_ids)),
@@ -373,7 +390,7 @@ function show_mutation_summary()
         print_counts(["$(r.entry_kind): $(r.reason)" => r.n for r in eachrow(counts)],
             nrow(pdb_log))
         if aggregated !== nothing && "state" in names(aggregated)
-            for state in ("canonical", "mutation", "orthologue")
+            for state in ("canonical", ENGINEERING)
                 n_pdb = parse.(Int, aggregated.n_pdb[coalesce.(aggregated.state, "") .== state])
                 isempty(n_pdb) && continue
                 println("PDB entries used per ", state, " entry: mean ",
@@ -391,11 +408,11 @@ function show_mutation_summary()
             ["$(kind) $(state)" => count(
                  r -> coalesce(r.state, "") == state && entry_kind(r) == kind,
                  eachrow(used))
-             for kind in ("canonical", "mutation", "orthologue")
+             for kind in ("canonical", "engineering")
              for state in ("free", "bound")],
             nrow(used))
         if chemical_shift !== nothing && "state" in names(chemical_shift)
-            for state in ("canonical", "mutation", "orthologue")
+            for state in ("canonical", ENGINEERING)
                 rows = chemical_shift[coalesce.(chemical_shift.state, "") .== state, :]
                 println("Chemical shift labels, ", state, " entries: ", nrow(rows),
                     " (with a free/bound pair: ",
@@ -404,17 +421,18 @@ function show_mutation_summary()
         end
     end
 
-    # Final labels of the mutation entries.
+    # Final labels of the engineering mutations.
     final = read_text_csv(FINAL_PATH)
     sources = read_text_csv(FINAL_SOURCES_PATH)
     if sources !== nothing && "state" in names(sources)
-        rows = sources[coalesce.(sources.state, "") .== "mutation", :]
-        println("\nFinal labels: ", nrow(rows), " mutation entries; source combinations:")
+        rows = sources[coalesce.(sources.state, "") .== ENGINEERING, :]
+        println("\nFinal labels: ", nrow(rows),
+            " engineering mutations; source combinations:")
         combos = sort!(combine(groupby(rows, :sources), nrow => :n), :n; rev = true)
         print_counts([string(r.sources) => r.n for r in eachrow(combos)], nrow(rows))
     end
 
-    # Residue-level examples: mutation entries with PDB or NMR labels first.
+    # Residue-level examples: engineering mutations with PDB or NMR labels first.
     nrow(mutants) == 0 && return
     tables = (final = final, aggregated = aggregated, chemical_shift = chemical_shift,
         slim = read_text_csv(SLIM_PATH))
@@ -424,7 +442,7 @@ function show_mutation_summary()
                                   !(String(r.entry_id) in with_evidence), String(r.entry_id))
                               for r in eachrow(mutants)])
     println("\nExamples (positions ± 3 around the variants; `*` = residue changed;",
-        " values canonical / mutation entry, `.` = not covered, `none` = no row):")
+        " values canonical / engineering mutation, `.` = not covered, `none` = no row):")
     for index in first(example_order, N_ROWS)
         entry = mutants[index, :]
         haskey(canonical_by_protein, entry.protein_id) || continue
@@ -443,44 +461,63 @@ function observed_set(value)
     positions
 end
 
-"Summary of the orthologue entries along the pipeline."
-function show_orthologue_summary()
-    println("\n", "="^80, "\nOrthologue entries\n", "="^80)
+"""
+Summary of the engineering mutations below the PDB/UniProt (or BMRB entity)
+identity filter along the pipeline: the former "orthologue" constructs, now
+engineering mutations like the others, kept apart here because their identity
+to the canonical sequence is the information that distinguishes them.
+"""
+function show_low_identity_summary()
+    println("\n", "="^80,
+        "\nEngineering mutations below the identity filter\n", "="^80)
     path = findfirst(isfile, ENTRIES_PATHS)
     if path === nothing
         println("Dataset entries not found: ", join(ENTRIES_PATHS, ", "))
         return
     end
     entries = read_text_csv(ENTRIES_PATHS[path])
-    if !("observed_positions" in names(entries))
-        println("No observed_positions column: dataset entries made before orthologues.")
+    if !("identity_to_canonical" in names(entries))
+        println("No identity_to_canonical column: dataset entries made before",
+            " the engineering mutations.")
         return
     end
-    orthologues = entries[coalesce.(entries.state, "") .== "orthologue", :]
+    # Engineering mutations whose identity to the canonical sequence is below
+    # the filter of the pipeline (0.95): the constructs of another species or
+    # of a distant isoform.
+    parse_identity(x) = ismissing(x) || isempty(strip(string(x))) ? NaN :
+                        parse(Float64, string(x))
+    columns(row) = names(parent(row))
+    is_low(row) = "identity_to_canonical" in columns(row) &&
+                  coalesce(row.state, "") == ENGINEERING &&
+                  parse_identity(row.identity_to_canonical) < MIN_IDENTITY
+    low_identity_entries = entries[[is_low(r) for r in eachrow(entries)], :]
     canonical = entries[coalesce.(entries.state, "") .== "canonical", :]
     n_proteins = length(unique(canonical.protein_id))
-    println("Orthologue entries: ", nrow(orthologues), " / ", nrow(entries), " entries")
+    println("Engineering mutations with an identity < ", MIN_IDENTITY, ": ",
+        nrow(low_identity_entries), " / ",
+        count(==(ENGINEERING), coalesce.(entries.state, "")), " engineering mutations")
 
-    if nrow(orthologues) > 0
-        per_protein = combine(groupby(orthologues, [:protein_disprot_id, :protein_id]),
+    if nrow(low_identity_entries) > 0
+        per_protein = combine(
+            groupby(low_identity_entries, [:protein_disprot_id, :protein_id]),
             nrow => :n)
-        println("Proteins with at least one orthologue entry: ", nrow(per_protein), " / ",
+        println("Proteins with at least one of them: ", nrow(per_protein), " / ",
             n_proteins, " (",
             round(100 * nrow(per_protein) / max(n_proteins, 1); digits = 1), " %)")
         print_distribution(per_protein.n, nrow(per_protein); last = 3,
-            unit = " orthologue entries")
+            unit = " such entries")
 
         # Variants (substitutions vs UniProt) and covered positions.
-        variants = [_parse_variants(coalesce(d, "")) for d in orthologues.details]
+        variants = [_parse_variants(coalesce(d, "")) for d in low_identity_entries.details]
         n_variants = length.(variants)
-        observed = [observed_set(o) for o in orthologues.observed_positions]
+        observed = [observed_set(o) for o in low_identity_entries.observed_positions]
         n_observed = length.(observed)
         # Identity to the canonical sequence on the covered positions: the
         # `identity_to_canonical` column (recomputed for older files).
-        identity = "identity_to_canonical" in names(orthologues) ?
-                   [parse(Float64, x) for x in orthologues.identity_to_canonical] :
+        identity = "identity_to_canonical" in names(low_identity_entries) ?
+                   [parse(Float64, x) for x in low_identity_entries.identity_to_canonical] :
                    [(o - v) / max(o, 1) for (o, v) in zip(n_observed, n_variants)]
-        println("\nSubstitutions per orthologue entry: mean ",
+        println("\nSubstitutions per entry: mean ",
             round(mean(n_variants); digits = 2), ", median ", median(n_variants),
             ", max ", maximum(n_variants))
         println("Covered UniProt positions per entry: mean ",
@@ -495,11 +532,11 @@ function show_orthologue_summary()
                 "0.80 <= identity < 0.95" => count(i -> 0.80 <= i < 0.95, identity),
                 "0.50 <= identity < 0.80" => count(i -> 0.50 <= i < 0.80, identity),
                 "identity < 0.50" => count(<(0.50), identity)],
-            nrow(orthologues))
+            nrow(low_identity_entries))
         coverage = Float64[]
         n_binding_covered = Int[]
         on_binding = 0
-        for (row, positions, vs) in zip(eachrow(orthologues), observed, variants)
+        for (row, positions, vs) in zip(eachrow(low_identity_entries), observed, variants)
             labels = row.residue_labels
             binding = [p for p in eachindex(labels) if labels[p] == '2']
             covered = count(in(Set(positions)), binding)
@@ -520,25 +557,26 @@ function show_orthologue_summary()
     # Origin: script 20 (PDB) / script 22 (NMR).
     aggregated = read_text_csv(AGGREGATED_PATH)
     chemical_shift = read_text_csv(CS_LABELS_PATH)
-    ortho_ids(t) = t === nothing || !("state" in names(t)) ? Set{String}() :
-                   Set(String.(t.entry_id[coalesce.(t.state, "") .== "orthologue"]))
-    pdb_ids, nmr_ids = ortho_ids(aggregated), ortho_ids(chemical_shift)
-    println("\nOrigin of the orthologue entries:")
+    low_ids(t) = t === nothing || !("identity_to_canonical" in names(t)) ?
+                 Set{String}() :
+                 Set(String.(t.entry_id[[is_low(r) for r in eachrow(t)]]))
+    pdb_ids, nmr_ids = low_ids(aggregated), low_ids(chemical_shift)
+    println("\nOrigin of these entries:")
     print_counts(
         [
             "PDB only (script 20)" => length(setdiff(pdb_ids, nmr_ids)),
             "NMR only (script 22)" => length(setdiff(nmr_ids, pdb_ids)),
-            "PDB and NMR (identical on the overlap)" =>
+            "PDB and NMR (exactly the same variants)" =>
                 length(intersect(pdb_ids, nmr_ids))],
         length(union(pdb_ids, nmr_ids)))
 
     # Identity to the canonical sequence, per entry (lowest first).
-    if nrow(orthologues) > 0
+    if nrow(low_identity_entries) > 0
         origin(id) = id in pdb_ids ? (id in nmr_ids ? "PDB+NMR" : "PDB") :
                      id in nmr_ids ? "NMR" : "?"
-        table = DataFrame(protein_disprot_id = orthologues.protein_disprot_id,
-            entry_id = orthologues.entry_id,
-            origin = [origin(String(id)) for id in orthologues.entry_id],
+        table = DataFrame(protein_disprot_id = low_identity_entries.protein_disprot_id,
+            entry_id = low_identity_entries.entry_id,
+            origin = [origin(String(id)) for id in low_identity_entries.entry_id],
             n_covered = n_observed, n_variants = n_variants,
             identity_pct = round.(100 .* identity; digits = 1))
         println("
@@ -550,7 +588,7 @@ Identity to the canonical sequence per origin (%):")
                 ", min ", minimum(group.identity_pct))
         end
         sort!(table, [:identity_pct, :entry_id])
-        println("Orthologue entries with the lowest identity (identity_to_canonical",
+        println("Entries with the lowest identity (identity_to_canonical",
             " column of the dataset entries; all entries in the CSV):")
         show(stdout, first(table, 2N_ROWS); allrows = true, summary = false,
             eltypes = false)
@@ -561,27 +599,25 @@ Identity to the canonical sequence per origin (%):")
     pdb_log = read_text_csv(PDB_LOG_PATH)
     if pdb_log !== nothing && "entry_id" in names(pdb_log)
         rows = pdb_log[
-            [coalesce(r.entry_id, "") != "" && entry_kind(r) == "orthologue" ||
-                 occursin(r"orthologue|low_identity", coalesce(r.reason, ""))
+            [occursin(r"engineering|low_identity", coalesce(r.reason, ""))
              for r in eachrow(pdb_log)], :]
-        println("\nPDB log (orthologue entries and low-identity candidates):")
+        println("\nPDB log (low-identity candidates and what became of them):")
         counts = sort!(combine(groupby(rows, :reason), nrow => :n), :n; rev = true)
         print_counts([string(r.reason) => r.n for r in eachrow(counts)], nrow(rows))
     end
     lists = read_text_csv(CS_LISTS_PATH)
     if lists !== nothing && "entry_id" in names(lists)
         rows = lists[
-            [(coalesce(r.entry_id, "") != "" && entry_kind(r) == "orthologue") ||
-                 occursin(r"orthologue|low_entity_identity", coalesce(r.reason, ""))
+            [occursin(r"engineering|low_entity_identity", coalesce(r.reason, ""))
              for r in eachrow(lists)], :]
-        println("NMR shift lists (orthologue entries and low-identity candidates):")
+        println("NMR shift lists (low-identity candidates):")
         counts = sort!(combine(groupby(rows, [:reason, :state]), nrow => :n), :n;
             rev = true)
         print_counts(["$(r.reason) ($(r.state))" => r.n for r in eachrow(counts)],
             nrow(rows))
         if chemical_shift !== nothing && "state" in names(chemical_shift)
-            nmr = chemical_shift[coalesce.(chemical_shift.state, "") .== "orthologue", :]
-            println("Chemical shift labels, orthologue entries: ", nrow(nmr),
+            nmr = chemical_shift[[is_low(r) for r in eachrow(chemical_shift)], :]
+            println("Chemical shift labels, low-identity entries: ", nrow(nmr),
                 " (with a free/bound pair: ",
                 count(n -> parse(Int, n) > 0, nmr.n_pairs), ")")
         end
@@ -591,24 +627,27 @@ Identity to the canonical sequence per origin (%):")
     final = read_text_csv(FINAL_PATH)
     sources = read_text_csv(FINAL_SOURCES_PATH)
     if sources !== nothing && "state" in names(sources)
-        rows = sources[coalesce.(sources.state, "") .== "orthologue", :]
-        println("\nFinal labels: ", nrow(rows), " orthologue entries; source combinations:")
+        low_ids_all = union(pdb_ids, nmr_ids)
+        rows = sources[[String(coalesce(r.entry_id, "")) in low_ids_all
+                        for r in eachrow(sources)], :]
+        println("\nFinal labels: ", nrow(rows),
+            " low-identity entries; source combinations:")
         combos = sort!(combine(groupby(rows, :sources), nrow => :n), :n; rev = true)
         print_counts([string(r.sources) => r.n for r in eachrow(combos)], nrow(rows))
     end
 
     # Examples: PDB + NMR first, then NMR, then PDB; the first 4 substitutions.
-    nrow(orthologues) == 0 && return
+    nrow(low_identity_entries) == 0 && return
     tables = (final = final, aggregated = aggregated, chemical_shift = chemical_shift,
         slim = read_text_csv(SLIM_PATH))
     canonical_by_protein = Dict(String(r.protein_id) => r for r in eachrow(canonical))
     example_order = sortperm([(!(String(r.entry_id) in intersect(pdb_ids, nmr_ids)),
                                   !(String(r.entry_id) in nmr_ids), String(r.entry_id))
-                              for r in eachrow(orthologues)])
+                              for r in eachrow(low_identity_entries)])
     println("\nExamples (positions ± 3 around the first 4 substitutions; `*` = residue",
-        " changed; values canonical / orthologue entry, `.` = not covered):")
+        " changed; values canonical / engineering mutation, `.` = not covered):")
     for index in first(example_order, N_ROWS)
-        entry = orthologues[index, :]
+        entry = low_identity_entries[index, :]
         haskey(canonical_by_protein, entry.protein_id) || continue
         all_variants = split(coalesce(entry.details, ""), ";")
         println("\n", entry.entry_id, ": ", length(all_variants),
@@ -672,7 +711,30 @@ function show_label_ranges()
     end
 end
 
+"""
+SLiM instances searched on the sequence of each entry: instances of the protein
+that engineering mutations lose because their variants break the motif.
+"""
+function show_slim_variants()
+    slim = read_text_csv(SLIM_PATH)
+    (slim === nothing || !("instances_lost" in names(slim))) && return
+    println("\n", "="^80, "\nSLiM instances on the variant sequences\n", "="^80)
+    for state in (ENGINEERING,)
+        rows = slim[coalesce.(slim.state, "") .== state, :]
+        lost = rows[.!ismissing.(rows.instances_lost), :]
+        n_lost = sum(length(split(x, ";")) for x in lost.instances_lost; init = 0)
+        println(
+            rpad("$(state) entries", 20), nrow(rows), "; losing at least one instance: ",
+            nrow(lost), " (", n_lost, " instances lost)")
+        for row in first(eachrow(lost), N_ROWS)
+            println("  ", rpad(row.entry_id, 28), rpad(coalesce(row.details, ""), 30),
+                "lost: ", row.instances_lost)
+        end
+    end
+end
+
 show_nmr_summary()
 show_mutation_summary()
-show_orthologue_summary()
+show_low_identity_summary()
+show_slim_variants()
 show_label_ranges()

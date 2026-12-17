@@ -1,0 +1,18 @@
+GKS: cannot open display - headless operation mode active
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+     Project No packages added to or removed from `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/Project.toml`
+    Manifest No packages added to or removed from `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/Manifest-v1.12.toml`
+MoMaP curator_assessment_logic: true positive 13915, unknown 92, true negative 81, false positive 72, true negative;true positive 27, true positive;unknown 24, false positive;true positive 6, false positive;true negative 1
+MoMaP curator_assessment_reliability: certain 13843, likely 166, certain;likely 89, inconclusive 71, unlikely 35, certain;inconclusive 9, certain;unlikely 3, certain;inconclusive;likely 1, certain;likely;unlikely 1
+MoMaP rows 14218; kept 13800 (logic in [true positive], reliability in [certain, likely]); set aside: logic 303, reliability 115, sources 0, no position 0.
+MoMaP experimental instances on isoforms (-2, ...): 174; species: Human 7448, unknown 2326, Mouse 877, Baker's yeast 806, Rat 326
+ELM true positive instances (accession × bounds): 11799 of type LIG, DOC, DEG, 5428 of other types.
+all accessions: ELM 11799, MoMaP 13707 instances; same motif (exact bounds) 76, ELM only 11723, MoMaP only: ELM motif of another type 11, MoMaP only: other bounds 2816, MoMaP only: new region 10804.
+dataset proteins: ELM 576, MoMaP 2601 instances; same motif (exact bounds) 18, ELM only 558, MoMaP only: ELM motif of another type 8, MoMaP only: other bounds 669, MoMaP only: new region 1906.
+dataset, in DisProt disorder: ELM 292, MoMaP 1211 instances; same motif (exact bounds) 8, ELM only 284, MoMaP only: ELM motif of another type 3, MoMaP only: other bounds 368, MoMaP only: new region 832.
+MoMaP motifs not in ELM (dataset, disorder) by source: MoMaP curation only 416, listed in ELM 402, PDB only 231, MoMaP + PDB 96, IntAct 29, IntAct + PDB 14, IntAct + MoMaP + PDB 9, IntAct + MoMaP 6
+Most frequent classes of the new regions: Armadillo_Importin_NLS_monopartite 28, DLC8_TQT 24, Exportin_NES 20, SH3_canonical 19, 14-3-3_phosphopocket 18, PI3_PI4_kinase_Active_Site 18, Kinase_Active_Site_CDK 17, SH2_phosphopocket 16, WW_canonical_PPxY 16, SUMO_Ligase_Active_Site 15
+Dataset proteins with a motif in DisProt disorder: ELM 177, MoMaP 522, both 174 (≥ 1 same motif: 8), MoMaP only (new proteins) 348, ELM only 3.
+Disordered residues covered: ELM 2174, MoMaP 9223, ELM ∪ MoMaP 9441 (+7267 residues).
+DisProt binding residues covered (of 96857): ELM 1212, MoMaP 4741, ELM ∪ MoMaP 4869.
+Outputs in /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/momap_comparison

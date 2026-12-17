@@ -97,28 +97,33 @@ end
     @test deduplicated.pdb_log.reason[1:2] == ["used", "duplicate"]
     @test deduplicated.pdb_log.duplicate_of[2] == "1aaa"
 
-    # A PDB/UniProt identity < 0.95 is not used for the canonical entry: without
-    # orthologues it is discarded...
+    # A PDB/UniProt identity < 0.95 is not used for the canonical entry:
+    # without engineering mutations it is discarded...
     low_identity = copy(contacts)
     low_identity.identity[2] = 0.85
-    filtered = build(low_identity; orthologues = false)
+    low_identity.mismatch_positions[2] = "3"
+    low_identity.mutations[2] = "T3S"
+    filtered = build(low_identity; engineering = false)
     @test only(filtered.table.pdb_ids) == "1AAA"
     @test filtered.pdb_log.reason[2] == "low_identity"
-    @test only(build(low_identity; min_identity = 0.8).table.n_pdb) == 2
-    # ... with orthologues (default) it gives an orthologue entry (it observes
-    # the DisProt binding residue 5).
-    orthologue = build(low_identity)
-    @test orthologue.table.entry_id == ["P1", "P1_orthologue_1"]
-    @test orthologue.table.state == ["canonical", "orthologue"]
-    @test orthologue.table.pdb_ids == ["1AAA", "2BBB"]
-    @test isequal(orthologue.table.observed_positions, [missing, "3-6"])
-    @test ismissing(orthologue.table.identity_to_canonical[1])
-    @test orthologue.pdb_log.reason[2] == "used"
-    @test orthologue.pdb_log.entry_id[2] == "P1_orthologue_1"
+    # Above the filter, its variant on the binding region makes it an entry of
+    # its own, so both structures are used.
+    @test sum(build(low_identity; min_identity = 0.8).table.n_pdb) == 2
+    # ... with them (default) it gives an engineering mutation (it observes the
+    # DisProt binding residue 5).
+    engineering = build(low_identity)
+    @test engineering.table.entry_id == ["P1", "P1_engineering_1"]
+    @test engineering.table.state == ["canonical", "engineering_mutation"]
+    @test engineering.table.pdb_ids == ["1AAA", "2BBB"]
+    @test isequal(engineering.table.details, [missing, "T3S"])
+    @test isequal(engineering.table.observed_positions, [missing, "3-6"])
+    @test ismissing(engineering.table.identity_to_canonical[1])
+    @test engineering.pdb_log.reason[2] == "used"
+    @test engineering.pdb_log.entry_id[2] == "P1_engineering_1"
     # Not observing any binding residue: discarded.
     no_binding = copy(low_identity)
     no_binding.resolved_positions[2] = "1-3"
-    @test build(no_binding).pdb_log.reason[2] == "orthologue_no_binding_coverage"
+    @test build(no_binding).pdb_log.reason[2] == "engineering_no_binding_coverage"
 
     # Mutations: DisProt binding residue 5, protected region 2-6 (± 3 residues).
     # 1aaa mutated on 1 (outside): canonical entry, residue 1 not counted.
@@ -130,21 +135,22 @@ end
     @test outside.pdb_log.entry_id[1] == "P1"
     @test _parse_label_vector(only(outside.table.pdb_N)) == [0, 1, 2, 2, 1, 1]
 
-    # 1aaa mutated on the binding residue 5 (in contact): a mutation entry.
+    # 1aaa mutated on the binding residue 5 (in contact): an engineering mutation.
     mutated.mismatch_positions[1] = "5"
     mutated.mutations[1] = "Y5W"
     mutated.resolved_positions[1] = "1-6"
     mutated.contact_positions[1] = "5"
     inside = build(mutated)
     @test inside.pdb_log.reason[1] == "used"
-    @test inside.pdb_log.entry_id[1] == "P1_Y5W"
-    @test inside.table.entry_id == ["P1", "P1_Y5W"]
-    @test inside.table.state == ["canonical", "mutation"]
+    @test inside.pdb_log.entry_id[1] == "P1_engineering_1"
+    @test inside.table.entry_id == ["P1", "P1_engineering_1"]
+    @test inside.table.state == ["canonical", "engineering_mutation"]
+    @test isequal(inside.table.variant_region, [missing, "binding"])
     @test isequal(inside.table.details, [missing, "Y5W"])
     @test inside.table.sequence == ["MKTAYI", "MKTAWI"]
     @test inside.table.pdb_ids == ["2BBB", "1AAA"]
     mutant = inside.table[2, :]
-    # The mutated residue is counted for the mutation entry (contact on 5).
+    # The mutated residue is counted for the entry (contact on 5).
     @test _parse_label_vector(mutant.pdb_N) == [1, 1, 1, 1, 1, 1]
     @test isequal(_parse_label_vector(mutant.Label_PDB_binding),
         [NaN, NaN, NaN, NaN, 1.0, NaN])
@@ -153,11 +159,11 @@ end
     @test isequal(_parse_label_vector(mutant.Label_Uniprot_binding),
         [NaN, NaN, 1.0, 0.0, NaN, 0.0])
 
-    # Dataset entries: both canonical proteins and the mutation entry.
+    # Dataset entries: both canonical proteins and the engineering mutation.
     entries = build_dataset_entries(dataset, inside.table)
     @test names(entries)[1:5] == ["protein_disprot_id", "protein_id", "entry_id",
         "state", "details"]
-    @test entries.entry_id == ["P1", "P1_Y5W", "P2"]
+    @test entries.entry_id == ["P1", "P1_engineering_1", "P2"]
     @test entries.sequence == ["MKTAYI", "MKTAWI", "MKT"]
     @test entries.residue_labels == ["001121", "001121", "012"]
 
@@ -166,7 +172,8 @@ end
     mutated.mutations[1] = "I6P"
     no_flank = build(mutated; binding_flank = 0)
     @test no_flank.pdb_log.entry_id[1] == "P1"
-    @test build(mutated).pdb_log.entry_id[1] == "P1_I6P"
+    @test build(mutated).pdb_log.entry_id[1] == "P1_engineering_1"
+    @test build(mutated).table.details[2] == "I6P"
 
     # Two residues observed at one mutated position: not used.
     mutated.mismatch_positions[1] = "5"
@@ -217,87 +224,95 @@ end
     @test only(all_entries.table.n_pdb) == 5
 end
 
-@testitem "Orthologue signatures and entries" begin
+@testitem "Engineering mutations: variants, region and identity" begin
     using Test
     using IDRBindingDataset.DataFrames
-    using IDRBindingDataset: _orthologue_signature, _orthologue_compatible,
-                             _orthologue_merge, _orthologue_details,
-                             _orthologue_observed_positions, _covers_binding,
-                             _group_orthologues, _orthologue_entry_id,
-                             build_dataset_entries, ORTHOLOGUE_MIN_OVERLAP
+    using IDRBindingDataset: _normalize_details, _variant_region, _variant_identity,
+                             _covers_binding, _engineering_entry_id,
+                             _engineering_entry_number, _engineering_registry,
+                             _merge_position_ranges, build_dataset_entries,
+                             VARIANT_REGIONS
 
     sequence = "MKTAYIAKQRDEFGHLNSWV"
-    @test ORTHOLOGUE_MIN_OVERLAP == 5
-    @test _orthologue_entry_id("P1", 2) == "P1_orthologue_2"
-    # a: covers 1-14 with K2R, A7G; b: covers 5-20 with A7G (overlap 5-14).
-    a = _orthologue_signature(sequence, 1:14; details = "K2R;A7G")
-    b = _orthologue_signature(sequence, 5:20; details = "A7G")
-    @test a.residues[2] == 'R' && a.residues[7] == 'G' && a.residues[3] == 'T'
-    # Identical on their overlap: compatible; positions covered by only one of
-    # them are not compared.
-    @test _orthologue_compatible(a, b)
-    # Different residue on the overlap: not compatible.
-    c = _orthologue_signature(sequence, 5:20; details = "A7S")
-    @test !_orthologue_compatible(a, c)
-    # A deletion where the other has a residue: not compatible.
-    d = _orthologue_signature(sequence, 4:16; details = "I6del")
-    @test !_orthologue_compatible(b, d)
-    # Too small an overlap: not compared, so not compatible.
-    f = _orthologue_signature(sequence, 12:20)
-    @test !_orthologue_compatible(a, f)                  # 12-14: 3 positions
-    @test _orthologue_compatible(a, f; min_overlap = 3)
-    # Insertions: compared only when both know them (not a PDB).
-    e = _orthologue_signature(sequence, 1:14; details = "K2R;A7G;4_5insGG")
-    @test !_orthologue_compatible(a, e)
-    pdb = _orthologue_signature(sequence, 1:14; details = "K2R;A7G",
-        knows_insertions = false)
-    @test _orthologue_compatible(pdb, e)
-
-    merged = _orthologue_merge(a, b)
-    @test sort!(collect(keys(merged.residues))) == collect(1:20)
-    @test _orthologue_details(sequence, merged) == "K2R;A7G"
-    @test _orthologue_details(sequence, e) == "K2R;4_5insGG;A7G"
-    @test _orthologue_observed_positions(merged) == "1-20"
-    @test _orthologue_observed_positions(d) == "4-16"
-    @test _orthologue_details(sequence, d) == "I6del"
-
-    # DisProt binding residues 5-6.
+    # DisProt: binding 5-6, disordered 3-4 and 7, ordered elsewhere.
     labels = [0, 0, 1, 1, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    @test _covers_binding(a, labels)
-    @test !_covers_binding(f, labels)
-    @test !_covers_binding(a, labels; min_residues = 3)
+    @test _engineering_entry_id("P1", 2) == "P1_engineering_2"
+    @test _engineering_entry_number("P1_engineering_2") == 2
+    @test _engineering_entry_number("P1") == 0
 
-    # Grouping: a and b together (compatible), c alone.
-    grouping = _group_orthologues([a, c, b])
-    @test grouping.groups == [[1, 3], [2]]
-    @test _orthologue_details(sequence, grouping.merged[1]) == "K2R;A7G"
+    # The variants are the key of an entry: same variants, same key.
+    @test _normalize_details("A7G;K2R") == "K2R;A7G"
+    @test _normalize_details("K2R;A7G") == "K2R;A7G"
+    @test ismissing(_normalize_details(missing))
 
-    # Entries: an orthologue row becomes an entry; a later table updates it.
+    # Where the variants sit (`complete`: more than one region).
+    @test _variant_region("A5G", labels) == "binding"
+    @test _variant_region("A5G;I6V", labels) == "binding"
+    @test _variant_region("T3S;A7G", labels) == "disorder"
+    @test _variant_region("S18T", labels) == "order"
+    @test _variant_region("A5G;S18T", labels) == "complete"
+    @test _variant_region("A7G;S18T", labels) == "complete"
+    @test ismissing(_variant_region(missing, labels))
+    @test all(in(VARIANT_REGIONS),
+        [_variant_region(d, labels) for d in ("A5G", "T3S", "S18T", "A5G;S18T")])
+
+    # Identity on the covered positions; insertions are not counted.
+    @test _variant_identity("K2R;A7G", "1-16") == 0.875
+    @test _variant_identity("A7G", "5-20") == round(15 / 16; digits = 3)
+    @test _variant_identity("4_5insGG", "1-20") == 1.0
+    @test ismissing(_variant_identity("A7G", missing))
+    @test _merge_position_ranges("1-12", "5-16") == "1-16"
+    @test _merge_position_ranges("1-3", missing, "10") == "1-3;10"
+    @test ismissing(_merge_position_ranges(missing))
+
+    # A construct must be aligned on the binding region (labels 5-6).
+    @test _covers_binding(1:14, labels)
+    @test !_covers_binding(12:20, labels)
+    @test !_covers_binding(1:14, labels; min_residues = 3)
+
+    # Entries: an engineering row becomes an entry, its covered positions grow
+    # when another source carrying exactly the same variants joins it.
     dataset = DataFrame(protein_id = ["P1"], protein_disprot_id = ["DP1"],
         sequence = [sequence], residue_labels = [join(labels)])
-    pdb_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_orthologue_1"],
-        state = ["orthologue"], details = ["A7G"], observed_positions = ["5-20"])
+    pdb_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_engineering_1"],
+        state = ["engineering_mutation"], details = ["A7G"],
+        observed_positions = ["5-20"])
     entries = build_dataset_entries(dataset, pdb_table)
-    @test entries.entry_id == ["P1", "P1_orthologue_1"]
-    @test entries.state == ["canonical", "orthologue"]
+    @test entries.entry_id == ["P1", "P1_engineering_1"]
+    @test entries.state == ["canonical", "engineering_mutation"]
     @test entries.sequence[2] == "MKTAYIGKQRDEFGHLNSWV"
     @test isequal(entries.observed_positions, [missing, "5-20"])
+    @test isequal(entries.variant_region, [missing, "disorder"])
     # Identity on the 16 covered positions, 1 substitution.
     @test isequal(entries.identity_to_canonical, [missing, round(15 / 16; digits = 3)])
-    @test names(entries)[1:7] ==
+    @test names(entries)[1:8] ==
           ["protein_disprot_id", "protein_id", "entry_id", "state", "details",
-        "observed_positions", "identity_to_canonical"]
-    nmr_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_orthologue_1"],
-        state = ["orthologue"], details = ["K2R;A7G"], observed_positions = ["1-20"])
+        "variant_region", "observed_positions", "identity_to_canonical"]
+
+    # The registry gives the entry of a set of variants and the last number.
+    registry = _engineering_registry(entries)
+    @test registry["P1"].ids == Dict("A7G" => "P1_engineering_1")
+    @test registry["P1"].n_max == 1
+
+    # Same variants: the entry grows (positions 1-20 covered).
+    nmr_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_engineering_1"],
+        state = ["engineering_mutation"], details = ["A7G"],
+        observed_positions = ["1-10"])
     updated = build_dataset_entries(entries, nmr_table)
     @test nrow(updated) == 2
-    @test updated.details[2] == "K2R;A7G"
-    @test updated.sequence[2] == "MRTAYIGKQRDEFGHLNSWV"
     @test updated.observed_positions[2] == "1-20"
-    @test updated.identity_to_canonical[2] == 0.9
+    @test updated.identity_to_canonical[2] == 0.95
+    # Other variants: another entry.
+    other = DataFrame(protein_id = ["P1"], entry_id = ["P1_engineering_2"],
+        state = ["engineering_mutation"], details = ["K2R;A7G"],
+        observed_positions = ["1-20"])
+    two = build_dataset_entries(entries, other)
+    @test two.entry_id == ["P1", "P1_engineering_1", "P1_engineering_2"]
+    @test two.sequence[3] == "MRTAYIGKQRDEFGHLNSWV"
+    @test two.variant_region[3] == "complete"      # K2R ordered, A7G disordered
 end
 
-@testitem "PDB orthologue entries" begin
+@testitem "PDB engineering mutations" begin
     using Test
     using IDRBindingDataset.DataFrames
     using IDRBindingDataset: build_aggregated_labels_table, build_dataset_entries,
@@ -314,49 +329,53 @@ end
         quality_category = fill("resolved", n), resolution = fill(2.0, n),
         # 1aaa canonical; 2bbb, 3ccc, 4ddd, 5eee below the identity filter.
         identity = [1.0, 0.7, 0.75, 0.7, 0.8],
-        mismatch_positions = Union{Missing, String}[missing, "2;7", "7", "7", "18"],
-        # 2bbb (1-12) and 3ccc (5-16) are identical on their overlap 5-12 (A7G);
-        # 4ddd (4-12) has A7S; 5eee (14-20) overlaps none enough and observes no
-        # DisProt binding residue.
-        mutations = Union{Missing, String}[missing, "K2R;A7G", "A7G", "A7S", "S18T"],
+        mismatch_positions = Union{Missing, String}[missing, "2;7", "2;7", "7", "18"],
+        # 2bbb (1-12) and 3ccc (5-16) carry exactly the same variants: same
+        # entry. 4ddd (4-12) carries another one (A7S): its own entry. 5eee
+        # (14-20) observes no DisProt binding residue.
+        mutations = Union{Missing, String}[missing, "K2R;A7G", "A7G;K2R", "A7S", "S18T"],
         resolved_positions = ["1-20", "1-12", "5-16", "4-12", "14-20"],
         contact_positions = ["5", "5;6", "5", "6", missing])
     result = build_aggregated_labels_table(dataset, uniprot, contacts;
         remove_duplicates = false)
     table = result.table
-    @test table.entry_id == ["P1", "P1_orthologue_1", "P1_orthologue_2"]
-    @test table.state == ["canonical", "orthologue", "orthologue"]
-    # Orthologue 1 (2bbb + 3ccc): all their substitutions, observed 1-16.
+    @test table.entry_id == ["P1", "P1_engineering_1", "P1_engineering_2"]
+    @test table.state == ["canonical", "engineering_mutation", "engineering_mutation"]
+    # Entry 1 (2bbb + 3ccc, same variants): observed positions of both.
     @test table.details[2] == "K2R;A7G"
     @test table.observed_positions[2] == "1-16"
+    @test table.variant_region[2] == "complete"   # K2R ordered, A7G disordered
     # Identity to UniProt on the 16 observed positions (K2R, A7G).
     @test table.identity_to_canonical[2] == 0.875
     @test table.identity_to_canonical[3] == round(8 / 9; digits = 3)
     @test table.sequence[2] == "MRTAYIGKQRDEFGHLNSWV"
     @test table.pdb_ids[2] == "2BBB;3CCC"
+    # Entry 2 (4ddd): another variant, so another entry.
     @test table.details[3] == "A7S"
     @test table.pdb_ids[3] == "4DDD"
-    # Substituted residues are counted in the orthologue (no mismatch dropped).
+    @test table.variant_region[3] == "disorder"
+    @test table.observed_positions[3] == "4-12"
+    # Substituted residues are counted in the entry (no mismatch dropped).
     pdb_n = _parse_label_vector(table.pdb_N[2])
     @test pdb_n[7] == 2 && pdb_n[2] == 1 && pdb_n[15] == 1 && pdb_n[10] == 2
     # PDB binding vote on DisProt binding residues: 5 in both, 6 in 2bbb only.
     @test _parse_label_vector(table.Label_PDB_binding[2])[5:6] == [1.0, 0.5]
-    # UniProt: no vote on the substituted residue 2 of the orthologue.
+    # UniProt: no vote on the substituted residue 2 of the entry.
     @test isnan(_parse_label_vector(table.uniprot[2])[2])
     @test _parse_label_vector(table.uniprot[2])[5] == 2.0
     log = result.pdb_log
-    @test log.reason == ["used", "used", "used", "used", "orthologue_no_binding_coverage"]
+    @test log.reason == ["used", "used", "used", "used", "engineering_no_binding_coverage"]
     @test isequal(log.entry_id,
-        ["P1", "P1_orthologue_1", "P1_orthologue_1", "P1_orthologue_2", missing])
+        ["P1", "P1_engineering_1", "P1_engineering_1", "P1_engineering_2", missing])
 
-    # The dataset entries carry the orthologue entries.
+    # The dataset entries carry the engineering mutations.
     entries = build_dataset_entries(dataset, table)
-    @test entries.state == ["canonical", "orthologue", "orthologue"]
+    @test entries.state == ["canonical", "engineering_mutation", "engineering_mutation"]
     @test entries.sequence[3] == "MKTAYISKQRDEFGHLNSWV"
 
-    # Without orthologues: low_identity, as before.
+    # Without them: low_identity, as before.
     without = build_aggregated_labels_table(dataset, uniprot, contacts;
-        remove_duplicates = false, orthologues = false)
+        remove_duplicates = false, engineering = false)
     @test without.table.entry_id == ["P1"]
     @test count(==("low_identity"), without.pdb_log.reason) == 4
 end

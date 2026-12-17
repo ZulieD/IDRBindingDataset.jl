@@ -25,11 +25,11 @@ using DataFrames
 # d only, never b. Only DisProt and NMR vote on disorder (PDB, UniProt and SLiM
 # give binding only). Residues ordered for every disorder source (d = 0) get no
 # binding value.
-# One row per dataset entry (canonical protein, mutation or orthologue entry of
+# One row per dataset entry (canonical protein or engineering mutation of
 # 20_aggregated_labels.jl / 22_chemical_shift_labels.jl): PDB, chemical-shift
 # and SLiM vectors are read for
 # the entry (`entry_id`); UniProt sites (annotated on the UniProt sequence) give
-# no vote on the mutated residues of a mutation entry.
+# no vote on the variant residues of an engineering mutation.
 # ---------------------------------------------------------------------------
 
 """
