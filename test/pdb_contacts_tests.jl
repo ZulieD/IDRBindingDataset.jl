@@ -71,7 +71,7 @@ end
 @testitem "Mutation strings" begin
     using Test
     using IDRBindingDataset: _format_mutations, _parse_mutations, _apply_mutations,
-                             _mutated_positions, _engineering_entry_id
+                             _mutated_positions, _mutation_entry_id
 
     @test _format_mutations("MKTAYI", Set([(5, 'W'), (3, 'G')])) == "T3G;Y5W"
     @test ismissing(_format_mutations("MKT", Set{Tuple{Int, Char}}()))
@@ -81,7 +81,7 @@ end
     @test _mutated_positions("T3G;Y5W") == [3, 5]
     @test _apply_mutations("MKTAYI", "T3G;Y5W") == "MKGAWI"
     @test_throws ArgumentError _apply_mutations("MKTAYI", "A3G")
-    @test _engineering_entry_id("P1", 3) == "P1_engineering_3"
+    @test _mutation_entry_id("P1", 3) == "P1_mutation_3"
 end
 
 @testitem "Variants with insertions and deletions" begin

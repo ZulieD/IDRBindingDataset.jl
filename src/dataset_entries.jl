@@ -1,20 +1,20 @@
 using DataFrames
 
 # ---------------------------------------------------------------------------
-# Dataset entries: the canonical protein and its engineering mutations.
+# Dataset entries: the canonical protein and its mutation entries.
 #
 # 20_aggregated_labels.jl groups the PDB entries of a protein by the mutations
 # they carry on the DisProt binding region ± `BINDING_REGION_FLANK` residues:
 # PDB entries without such mutation give the `canonical` entry (UniProt
-# sequence), each distinct set of mutations an `engineering_mutation` entry
-# (`<protein_id>_engineering_<n>`) whose sequence carries them (`details`,
+# sequence), each distinct set of variants a `mutation` entry
+# (`<protein_id>_mutation_<n>`) whose sequence carries them (`details`,
 # e.g. `L27P;A30G`).
 # 22_chemical_shift_labels.jl does the same with the BMRB entities (variants on
 # the binding region ± flank, indels included, e.g. `L40del`, `40_41insGG`)
 # and adds the entries found only by NMR.
 # Structures and BMRB entities below the identity filter (< 95 % identical to
 # UniProt) are handled the same way and are not discarded at once: they are
-# engineering mutations carrying every variant of the construct, and only the
+# mutations carrying every variant of the construct, and only the
 # structures / entities carrying exactly the same variants are aggregated into
 # the same entry. Such a construct must be aligned on the DisProt binding
 # region; a BMRB one needs at least one free list.
@@ -38,9 +38,9 @@ point mutation on the DisProt binding region as well as a construct below the
 identity filter carrying every one of its variants. Only the structures /
 entities carrying exactly the same variants share an entry.
 """
-const ENTRY_STATE_ENGINEERING = "engineering_mutation"
+const ENTRY_STATE_MUTATION = "mutation"
 "States of the entries built from variants (`details`) of the canonical sequence."
-const ENTRY_VARIANT_STATES = (ENTRY_STATE_ENGINEERING,)
+const ENTRY_VARIANT_STATES = (ENTRY_STATE_MUTATION,)
 
 function _has_value(row, column::Symbol)
     hasproperty(row, column) &&
@@ -60,7 +60,7 @@ _entry_id(row)::String = _has_value(row, :entry_id) ? String(row.entry_id) :
 """
     _entry_state(row)::String
 
-`state` (`canonical` or `engineering_mutation`) of a dataset-entries row; `canonical` when
+`state` (`canonical` or `mutation`) of a dataset-entries row; `canonical` when
 the table has no `state` column. Only for dataset-entries rows: the BMRB tables
 use `state` for the free/bound state.
 """
@@ -87,18 +87,18 @@ function _entry_columns(row)
 end
 
 """
-    _engineering_entry_id(protein_id, n)::String
+    _mutation_entry_id(protein_id, n)::String
 
-Identifier of the `n`-th engineering mutation of a protein:
-`"P12345_engineering_1"`. Entries are numbered (and not named after their
+Identifier of the `n`-th mutation of a protein:
+`"P12345_mutation_1"`. Entries are numbered (and not named after their
 variants) because a construct can carry dozens of them.
 """
-_engineering_entry_id(protein_id::AbstractString, n::Integer)::String = string(
-    protein_id, "_engineering_", n)
+_mutation_entry_id(protein_id::AbstractString, n::Integer)::String = string(
+    protein_id, "_mutation_", n)
 
-"Number `n` of an entry identifier `<protein_id>_engineering_<n>`, `0` otherwise."
-function _engineering_entry_number(entry_id::AbstractString)::Int
-    matched = match(r"_engineering_(\d+)$", entry_id)
+"Number `n` of an entry identifier `<protein_id>_mutation_<n>`, `0` otherwise."
+function _mutation_entry_number(entry_id::AbstractString)::Int
+    matched = match(r"_mutation_(\d+)$", entry_id)
     matched === nothing && return 0
     number = matched[1]
     number === nothing ? 0 : parse(Int, number)
@@ -228,7 +228,7 @@ function _apply_substitutions(sequence::AbstractString, details)::String
 end
 
 # ---------------------------------------------------------------------------
-# Engineering mutations: the variants a construct carries, where they sit, and
+# Mutations: the variants a construct carries, where they sit, and
 # how far it is from the UniProt sequence.
 # ---------------------------------------------------------------------------
 
@@ -245,7 +245,7 @@ _normalize_details(details)::Union{Missing, String} = _format_variants(
 """
     VARIANT_REGIONS
 
-Values of `variant_region`: where the variants of an engineering mutation sit
+Values of `variant_region`: where the variants of an mutation sit
 on the DisProt labels, `complete` when they sit in more than one region.
 """
 const VARIANT_REGIONS = ("binding", "disorder", "order", "complete")
@@ -287,7 +287,7 @@ end
 """
     _variant_identity(details, observed_positions)::Union{Missing, Float64}
 
-Identity of an engineering mutation to the canonical (UniProt) sequence on the
+Identity of an mutation to the canonical (UniProt) sequence on the
 positions it covers: `(n - v) / n` with `n` the covered UniProt positions
 (`observed_positions`) and `v` its substitutions (including to `X`) and
 deletions on them (`details`; insertions are not counted). `missing` without
@@ -319,18 +319,18 @@ function _covers_binding(positions, residue_labels::AbstractVector{<:Integer};
 end
 
 """
-    _engineering_registry(entries)
+    _mutation_registry(entries)
 
-`protein_id => (ids, n_max)` of the engineering mutations of an entries table:
+`protein_id => (ids, n_max)` of the mutations of an entries table:
 `ids` maps the normalized `details` of each entry to its `entry_id` (to reuse
 the entry of 20_aggregated_labels.jl when a BMRB entity carries exactly the
 same variants) and `n_max` is the highest number already used.
 """
-function _engineering_registry(entries::AbstractDataFrame)
+function _mutation_registry(entries::AbstractDataFrame)
     registry = Dict{String, @NamedTuple{ids::Dict{String, String}, n_max::Int}}()
     ("entry_id" in names(entries) && "state" in names(entries)) || return registry
     for row in eachrow(entries)
-        _entry_state(row) == ENTRY_STATE_ENGINEERING || continue
+        _entry_state(row) == ENTRY_STATE_MUTATION || continue
         details = _entry_details(row)
         ismissing(details) && continue
         entry_id = _entry_id(row)
@@ -338,7 +338,7 @@ function _engineering_registry(entries::AbstractDataFrame)
             (ids = Dict{String, String}(), n_max = 0))
         protein.ids[String(details)] = entry_id
         registry[String(row.protein_id)] = (ids = protein.ids,
-            n_max = max(protein.n_max, _engineering_entry_number(entry_id)))
+            n_max = max(protein.n_max, _mutation_entry_number(entry_id)))
     end
     registry
 end
@@ -349,7 +349,7 @@ end
 Dataset entries for the scripts after 20_aggregated_labels.jl. Starts from
 `dataset`: the final dataset (every protein becomes a `canonical` entry,
 `entry_id = protein_id`) or an entries table (kept as is). Adds one
-`engineering_mutation` entry for each such row of `tables` (with `protein_id`,
+`mutation` entry for each such row of `tables` (with `protein_id`,
 `entry_id`, `state`, `details`, `observed_positions`) not yet present: same
 DisProt labels and dataset columns as the canonical entry, `sequence` carrying
 the variants of `details` (`_apply_mutations`; indels change its length, the
@@ -439,8 +439,8 @@ end
 Definitions of the entry columns added to the derived tables.
 """
 const _DATASET_ENTRY_COLUMN_DEFINITIONS = [
-    "entry_id" => "entry analysed: `protein_id` for the canonical entry (UniProt sequence), `<protein_id>_engineering_<n>` for an engineering mutation",
-    "state" => "`canonical` (UniProt sequence) or `engineering_mutation` (sequence carrying the variants of PDB structures / BMRB entities: those on the DisProt binding region ± `BINDING_REGION_FLANK` residues for a construct passing the identity filter, every variant of the construct for one below it; only the structures / entities carrying exactly the same variants share an entry)",
+    "entry_id" => "entry analysed: `protein_id` for the canonical entry (UniProt sequence), `<protein_id>_mutation_<n>` for an mutation",
+    "state" => "`canonical` (UniProt sequence) or `mutation` (sequence carrying the variants of PDB structures / BMRB entities: those on the DisProt binding region ± `BINDING_REGION_FLANK` residues for a construct passing the identity filter, every variant of the construct for one below it; only the structures / entities carrying exactly the same variants share an entry)",
     "details" => "variants of the entry on the UniProt numbering (`;`-separated, sorted by position): substitution `L27P`, deletion `L40del`, insertion `40_41insGG`; empty for `canonical`",
     "variant_region" => "where the variants sit on the DisProt labels: `binding` (all on label 2), `disorder` (label 1), `order` (label 0) or `complete` (in more than one of these regions); empty for `canonical`"
 ]
@@ -448,13 +448,13 @@ const _DATASET_ENTRY_COLUMN_DEFINITIONS = [
 """
     _OBSERVED_POSITIONS_COLUMN_DEFINITION
 
-Definition of the `observed_positions` column (engineering mutations).
+Definition of the `observed_positions` column (mutations).
 """
-const _OBSERVED_POSITIONS_COLUMN_DEFINITION = "observed_positions" => "`engineering_mutation` entries: UniProt positions their PDB structures / BMRB entities cover (ranges); empty for `canonical`"
+const _OBSERVED_POSITIONS_COLUMN_DEFINITION = "observed_positions" => "`mutation` entries: UniProt positions their PDB structures / BMRB entities cover (ranges); empty for `canonical`"
 
 """
     _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION
 
-Definition of the `identity_to_canonical` column (engineering mutations).
+Definition of the `identity_to_canonical` column (mutations).
 """
-const _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION = "identity_to_canonical" => "`engineering_mutation` entries: identity to the UniProt sequence on `observed_positions`, `(n - v) / n` with `v` the substitutions (including to `X`) and deletions of `details` on these positions; empty otherwise"
+const _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION = "identity_to_canonical" => "`mutation` entries: identity to the UniProt sequence on `observed_positions`, `(n - v) / n` with `v` the substitutions (including to `X`) and deletions of `details` on these positions; empty otherwise"

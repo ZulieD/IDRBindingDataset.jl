@@ -94,7 +94,7 @@ export build_pdb_contacts_table
 export PDB_LABEL_MAX_RESOLUTION
 export build_aggregated_labels_table
 export ENTRY_STATE_CANONICAL
-export ENTRY_STATE_ENGINEERING
+export ENTRY_STATE_MUTATION
 export VARIANT_REGIONS
 export build_dataset_entries
 export BMRB_API_URL
@@ -108,8 +108,16 @@ export CHEMICAL_SHIFT_INFO_CRITERIA
 export build_chemical_shift_labels
 export FINAL_LABEL_SOURCES
 export SLIM_DEFAULT_ELM_TYPES
+export SLIM_SINGLE_WEIGHT
 export SLIM_DEFAULT_INSTANCE_LOGIC
 export build_slim_labels_table
+export read_momap_instances
+export momap_experimental_instances
+export merge_momap_instances
+export MOMAP_INSTANCE_COLUMNS
+export MOMAP_DEFAULT_LOGIC
+export MOMAP_DEFAULT_RELIABILITY
+export MOMAP_DEFAULT_WINDOW
 export BINDING_REGION_FLANK
 export MIN_IDENTITY_OUTSIDE_BINDING
 export build_final_labels_table

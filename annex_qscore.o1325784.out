@@ -1,0 +1,108 @@
+slurmstepd-node48: error: *** JOB 1325784 ON node48 CANCELLED AT 2026-12-21T11:39:53 ***
+
+[3672943] signal 15: Complété
+in expression starting at /var/spool/slurmd/job1325784/slurm_script:1358
+unknown function (ip: 0x7fc9e7afe9ee) at /lib/x86_64-linux-gnu/libc.so.6
+unknown function (ip: 0x7fc9e7af3667) at /lib/x86_64-linux-gnu/libc.so.6
+unknown function (ip: 0x7fc9e7af36ac) at /lib/x86_64-linux-gnu/libc.so.6
+epoll_pwait at /lib/x86_64-linux-gnu/libc.so.6 (unknown line)
+uv__io_poll at /workspace/srcdir/libuv/src/unix/linux.c:1404
+uv_run at /workspace/srcdir/libuv/src/unix/core.c:430
+ijl_task_get_next at /cache/build/builder-amdci5-2/julialang/julia-ci/src/scheduler.c:457
+poptask at ./task.jl:1216
+wait at ./task.jl:1228
+task_done_hook at ./task.jl:868
+jfptr_task_done_hook_71323.1 at /home/julie.daniel/.julia/juliaup/julia-1.12.7+0.x64.linux.gnu/lib/julia/sys.so (unknown line)
+jl_apply at /cache/build/builder-amdci5-2/julialang/julia-ci/src/julia.h:2394 [inlined]
+jl_finish_task at /cache/build/builder-amdci5-2/julialang/julia-ci/src/task.c:342
+start_task at /cache/build/builder-amdci5-2/julialang/julia-ci/src/task.c:1264
+unknown function (ip: (nil)) at (unknown file)
+unknown function (ip: 0x7fc9e7afe9ec) at /lib/x86_64-linux-gnu/libc.so.6
+unknown function (ip: 0x7fc9e7af3667) at /lib/x86_64-linux-gnu/libc.so.6
+unknown function (ip: 0x7fc9e7af3c8b) at /lib/x86_64-linux-gnu/libc.so.6
+pthread_cond_wait at /lib/x86_64-linux-gnu/libc.so.6 (unknown line)
+uv_cond_wait at /workspace/srcdir/libuv/src/unix/thread.c:822
+ijl_task_get_next at /cache/build/builder-amdci5-2/julialang/julia-ci/src/scheduler.c:523
+poptask at ./task.jl:1216
+wait at ./task.jl:1228
+#wait#406 at ./condition.jl:141
+wait at ./condition.jl:136 [inlined]
+_wait at ./task.jl:312
+threading_run at ./threadingconstructs.jl:192
+unknown function (ip: 0x7fc9c92dcf29) at (unknown file)
+macro expansion at ./threadingconstructs.jl:216 [inlined]
+main at /var/spool/slurmd/job1325784/slurm_script:1164
+main at /var/spool/slurmd/job1325784/slurm_script:1115
+unknown function (ip: 0x7fc9c9257b7f) at (unknown file)
+jl_apply at /cache/build/builder-amdci5-2/julialang/julia-ci/src/julia.h:2394 [inlined]
+do_call at /cache/build/builder-amdci5-2/julialang/julia-ci/src/interpreter.c:123
+eval_value at /cache/build/builder-amdci5-2/julialang/julia-ci/src/interpreter.c:243
+eval_stmt_value at /cache/build/builder-amdci5-2/julialang/julia-ci/src/interpreter.c:194 [inlined]
+eval_body at /cache/build/builder-amdci5-2/julialang/julia-ci/src/interpreter.c:707
+jl_interpret_toplevel_thunk at /cache/build/builder-amdci5-2/julialang/julia-ci/src/interpreter.c:898
+jl_toplevel_eval_flex at /cache/build/builder-amdci5-2/julialang/julia-ci/src/toplevel.c:1035
+jl_toplevel_eval_flex at /cache/build/builder-amdci5-2/julialang/julia-ci/src/toplevel.c:975
+ijl_toplevel_eval at /cache/build/builder-amdci5-2/julialang/julia-ci/src/toplevel.c:1047
+ijl_toplevel_eval_in at /cache/build/builder-amdci5-2/julialang/julia-ci/src/toplevel.c:1092
+eval at ./boot.jl:489
+include_string at ./loading.jl:2952
+_include at ./loading.jl:3012
+include at ./Base.jl:306
+exec_options at ./client.jl:317
+_start at ./client.jl:550
+jfptr__start_65616.1 at /home/julie.daniel/.julia/juliaup/julia-1.12.7+0.x64.linux.gnu/lib/julia/sys.so (unknown line)
+jl_apply at /cache/build/builder-amdci5-2/julialang/julia-ci/src/julia.h:2394 [inlined]
+true_main at /cache/build/builder-amdci5-2/julialang/julia-ci/src/jlapi.c:985
+jl_repl_entrypoint at /cache/build/builder-amdci5-2/julialang/julia-ci/src/jlapi.c:1153
+main at /cache/build/builder-amdci5-2/julialang/julia-ci/cli/loader_exe.c:58
+unknown function (ip: 0x7fc9e7a8dca7) at /lib/x86_64-linux-gnu/libc.so.6
+__libc_start_main at /lib/x86_64-linux-gnu/libc.so.6 (unknown line)
+unknown function (ip: 0x4010b8) at /workspace/srcdir/glibc-2.17/csu/../sysdeps/x86_64/start.S
+unknown function (ip: (nil)) at (unknown file)
+Allocations: 2625512586 (Pool: 2625499987; Big: 12599); GC: 1611
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+Structures (pdb_contacts status ok): 9696 (599 proteins)
+8×4 DataFrame
+ Row │ decision                 method_group  structures  proteins
+     │ String                   String        Int64       Int64
+─────┼─────────────────────────────────────────────────────────────
+   1 │ other_low_resolution     xray                 893       246
+   2 │ qscore_review            em                  3089       230
+   3 │ validated_no_resolution  em                     9         6
+   4 │ validated_no_resolution  nmr                  315       162
+   5 │ validated_no_resolution  other                  1         1
+   6 │ validated_resolution     em                   825       123
+   7 │ validated_resolution     other                  2         2
+   8 │ validated_resolution     xray                4562       473
+
+Reading the Q-scores of 3914 cryo-EM structures (all; 1 threads; missing files downloaded to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/qscore_analysis_files)...
+SIFTS XML download failed for 5xzc: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 10 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/xz/5xzc.xml.gz
+  100/3914 structures
+SIFTS XML download failed for 6jp8: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 10 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/jp/6jp8.xml.gz
+  200/3914 structures
+  300/3914 structures
+SIFTS XML download failed for 4csu: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 12 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/cs/4csu.xml.gz
+SIFTS XML download failed for 5gae: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 11 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/ga/5gae.xml.gz
+SIFTS XML download failed for 5gaf: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 10 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/ga/5gaf.xml.gz
+SIFTS XML download failed for 5gag: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 9 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/ga/5gag.xml.gz
+SIFTS XML download failed for 5gah: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 9 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/ga/5gah.xml.gz
+  400/3914 structures
+SIFTS XML download failed for 6dnc: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 11 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/dn/6dnc.xml.gz
+  500/3914 structures
+  600/3914 structures
+  700/3914 structures
+SIFTS XML download failed for 8hsp: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 12 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/hs/8hsp.xml.gz
+SIFTS XML download failed for 8qbt: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 10 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/qb/8qbt.xml.gz
+  800/3914 structures
+SIFTS XML download failed for 9h3v: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 11 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/h3/9h3v.xml.gz
+SIFTS XML download failed for 9h3x: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 11 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/h3/9h3x.xml.gz
+SIFTS XML download failed for 7a5p: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 10 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/a5/7a5p.xml.gz
+SIFTS XML download failed for 8i0s: RequestError: HTTP/1.1 200 OK (OpenSSL SSL_read: OpenSSL/3.5.6: error:0A000126:SSL routines::unexpected eof while reading, errno 0) while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/i0/8i0s.xml.gz
+  900/3914 structures
+SIFTS XML download failed for 9e8h: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 9 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/e8/9e8h.xml.gz
+SIFTS XML download failed for 8osk: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 14 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/os/8osk.xml.gz
+  1000/3914 structures
+  1100/3914 structures
+SIFTS XML download failed for 8pj3: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 11 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/pj/8pj3.xml.gz
+SIFTS XML download failed for 5mpc: RequestError: Failed to connect to ftp.ebi.ac.uk port 443 after 10 ms: Could not connect to server while requesting https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/mp/5mpc.xml.gz
+  1200/3914 structures

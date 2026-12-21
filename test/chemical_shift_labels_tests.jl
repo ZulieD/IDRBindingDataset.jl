@@ -283,12 +283,12 @@ end
 
     result = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
         logger = _ -> nothing)
-    # 90011 (variant on 48) goes to an engineering mutation, used on its own.
+    # 90011 (variant on 48) goes to an mutation, used on its own.
     @test result.lists.reason == ["used", "used", "used"]
     variant = "$(F.PROTEIN[48])48$(inside[48 - 4 + 2])"
-    @test result.lists.entry_id == ["PSYN1", "PSYN1", "PSYN1_engineering_1"]
-    @test result.labels.entry_id == ["PSYN1", "PSYN1_engineering_1"]
-    @test result.labels.state == ["canonical", "engineering_mutation"]
+    @test result.lists.entry_id == ["PSYN1", "PSYN1", "PSYN1_mutation_1"]
+    @test result.labels.entry_id == ["PSYN1", "PSYN1_mutation_1"]
+    @test result.labels.state == ["canonical", "mutation"]
     @test isequal(result.labels.details, [missing, variant])
 
     # Canonical: the mutated residue 20 (outside the binding region) is not
@@ -296,19 +296,19 @@ end
     n_free = _parse_label_vector(result.labels.cs_n_free[1])
     @test n_free[20] == 1
     @test n_free[21] == 2
-    # Engineering mutation: its own free list, the mutated residue 48 included.
+    # Mutation: its own free list, the mutated residue 48 included.
     mutant_free = _parse_label_vector(result.labels.cs_n_free[2])
     @test mutant_free[48] == 1
     @test mutant_free[21] == 1
 
-    # Dataset entries with the NMR engineering mutation.
+    # Dataset entries with the NMR mutation.
     entries_table = IDRBindingDataset.build_dataset_entries(dataset, result.labels)
-    @test entries_table.entry_id == ["PSYN1", "PSYN1_engineering_1"]
+    @test entries_table.entry_id == ["PSYN1", "PSYN1_mutation_1"]
     @test isequal(entries_table.variant_region, [missing, "disorder"])
     @test entries_table.sequence[2][48] == inside[48 - 4 + 2]
 end
 
-@testitem "NMR engineering mutations" setup = [ChemicalShiftFixtures] begin
+@testitem "NMR mutations" setup = [ChemicalShiftFixtures] begin
     using Test
     using JSON
     using IDRBindingDataset.DataFrames
@@ -366,16 +366,16 @@ end
     lists = Dict(r.bmrb_id => r for r in eachrow(result.lists))
     @test lists["90020"].reason == "used" && lists["90021"].reason == "used"
     # The two lists of the same construct share an entry.
-    @test lists["90020"].entry_id == "PSYN1_engineering_1"
-    @test lists["90021"].entry_id == "PSYN1_engineering_1"
+    @test lists["90020"].entry_id == "PSYN1_mutation_1"
+    @test lists["90021"].entry_id == "PSYN1_mutation_1"
     # Free only: an entry with disorder labels (no pair).
     @test lists["90022"].reason == "used"
-    @test lists["90022"].entry_id == "PSYN1_engineering_2"
-    @test lists["90023"].reason == "engineering_no_free_state"
+    @test lists["90022"].entry_id == "PSYN1_mutation_2"
+    @test lists["90023"].reason == "mutation_no_free_state"
     @test result.labels.entry_id ==
-          ["PSYN1", "PSYN1_engineering_1", "PSYN1_engineering_2"]
+          ["PSYN1", "PSYN1_mutation_1", "PSYN1_mutation_2"]
     @test result.labels.state ==
-          ["canonical", "engineering_mutation", "engineering_mutation"]
+          ["canonical", "mutation", "mutation"]
     details = join(variant.(sites), ";")
     @test result.labels.details[2] == details
     @test result.labels.details[3] == join(variant.(vcat(sites, 60)), ";")
@@ -388,38 +388,38 @@ end
     # Requiring binding coverage of 60 residues: no entry.
     strict = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
         settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS,
-            (engineering_min_binding_residues = 60,)),
+            (mutation_min_binding_residues = 60,)),
         logger = _ -> nothing)
     @test strict.labels.entry_id == ["PSYN1"]
-    @test count(==("engineering_no_binding_coverage"), strict.lists.reason) == 3
+    @test count(==("mutation_no_binding_coverage"), strict.lists.reason) == 3
     # The substituted residues are used in the entry.
     @test _parse_label_vector(result.labels.cs_n_free[2])[40] == 1
     # The construct is an entry of its own in the dataset entries.
     entries_table = build_dataset_entries(dataset, result.labels)
     @test entries_table.state ==
-          ["canonical", "engineering_mutation", "engineering_mutation"]
+          ["canonical", "mutation", "mutation"]
     @test entries_table.identity_to_canonical[2] ≈ 64 / 70 atol=1e-3
     @test entries_table.sequence[2][40] == other(F.PROTEIN[40])
     # The variants sit in the ordered, disordered and binding regions.
     @test entries_table.variant_region[2] == "complete"
 
-    # Without engineering mutations: low_entity_identity, as before.
+    # Without mutations: low_entity_identity, as before.
     without = build_chemical_shift_labels(dataset, mapping; cache_dir = cache_dir,
-        settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS, (engineering = false,)),
+        settings = merge(CHEMICAL_SHIFT_DEFAULT_SETTINGS, (group_mutations = false,)),
         logger = _ -> nothing)
     @test without.labels.entry_id == ["PSYN1"]
     @test count(==("low_entity_identity"), without.lists.reason) == 4
 
     # A PDB entry (script 20) carrying exactly the same variants is reused:
     # same entry identifier, covered positions of both sources.
-    pdb = DataFrame(protein_id = ["PSYN1"], entry_id = ["PSYN1_engineering_1"],
-        state = ["engineering_mutation"], details = [details],
+    pdb = DataFrame(protein_id = ["PSYN1"], entry_id = ["PSYN1_mutation_1"],
+        state = ["mutation"], details = [details],
         observed_positions = ["35-78"])
     with_pdb = build_dataset_entries(dataset, pdb)
     joined = build_chemical_shift_labels(with_pdb, mapping; cache_dir = cache_dir,
         logger = _ -> nothing)
     @test joined.labels.entry_id ==
-          ["PSYN1", "PSYN1_engineering_1", "PSYN1_engineering_2"]
+          ["PSYN1", "PSYN1_mutation_1", "PSYN1_mutation_2"]
     @test joined.labels.details[2] == details
     @test joined.labels.observed_positions[2] == "5-74"
     updated = build_dataset_entries(with_pdb, joined.labels)
@@ -434,7 +434,7 @@ end
     separate = build_chemical_shift_labels(other_pdb, mapping; cache_dir = cache_dir,
         logger = _ -> nothing)
     @test separate.labels.entry_id ==
-          ["PSYN1", "PSYN1_engineering_2", "PSYN1_engineering_3"]
+          ["PSYN1", "PSYN1_mutation_2", "PSYN1_mutation_3"]
     @test nrow(build_dataset_entries(other_pdb, separate.labels)) == 4
 end
 

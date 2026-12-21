@@ -25,11 +25,11 @@ using DataFrames
 # d only, never b. Only DisProt and NMR vote on disorder (PDB, UniProt and SLiM
 # give binding only). Residues ordered for every disorder source (d = 0) get no
 # binding value.
-# One row per dataset entry (canonical protein or engineering mutation of
+# One row per dataset entry (canonical protein or mutation of
 # 20_aggregated_labels.jl / 22_chemical_shift_labels.jl): PDB, chemical-shift
 # and SLiM vectors are read for
 # the entry (`entry_id`); UniProt sites (annotated on the UniProt sequence) give
-# no vote on the variant residues of an engineering mutation.
+# no vote on the variant residues of an mutation.
 # ---------------------------------------------------------------------------
 
 """
@@ -41,7 +41,18 @@ order used by `_final_residue_labels`.
 const FINAL_LABEL_SOURCES = ("disprot", "uniprot", "pdb", "chemical_shift", "slim")
 
 """
-    _final_residue_labels(residue_labels, source_bindings; nmr_disorder = nothing)
+    SLIM_SINGLE_WEIGHT
+
+Weight of the SLiM vote in the binding label when a single weight is asked for
+(`slim_weight` of `build_final_labels_table`, `--slim_weight` of
+24_final_labels.jl): one fifth, the share SLiM would have if the five sources
+of `FINAL_LABEL_SOURCES` covered the residue.
+"""
+const SLIM_SINGLE_WEIGHT = 1 / 5
+
+"""
+    _final_residue_labels(residue_labels, source_bindings; nmr_disorder = nothing,
+        slim_weight = nothing)
 
 Combine DisProt `residue_labels` (`0`/`1`/`2`) with the binding vectors of the
 other sources and the NMR disorder vector (`NaN` = residue not covered by that
@@ -51,14 +62,23 @@ Returns `(disorder, binding, n_sources)`, disorder and binding computed
 separately:
 - `disorder`: `d`, mean of the DisProt (`0`/`1`) and NMR disorder votes, in `[0, 1]`,
 - `binding`: `b = x / n` in `[0, 1]`, mean binding vote of the covering sources
-  on residues with `d > 0`, `NaN` where `d = 0`,
+  on residues with `d > 0`, `NaN` where `d = 0`; with `slim_weight` (the SLiM
+  vector is the last of `source_bindings`), SLiM keeps that single weight
+  wherever it votes, `b = slim_weight * slim + (1 - slim_weight) * mean of the
+  other covering sources`, instead of counting as one source among the
+  covering ones,
 - `n_sources`: number of binding sources covering each residue with `d > 0` (`0` elsewhere).
 """
 function _final_residue_labels(
         residue_labels::AbstractVector{<:Integer},
         source_bindings::AbstractVector;
-        nmr_disorder::Union{Nothing, AbstractVector{<:Real}} = nothing
+        nmr_disorder::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        slim_weight::Union{Nothing, Real} = nothing
 )
+    # NaN when SLiM votes like any other source (no single weight).
+    fixed_slim_weight = slim_weight isa Real ? Float64(slim_weight) : NaN
+    isnan(fixed_slim_weight) || 0 <= fixed_slim_weight <= 1 ||
+        throw(ArgumentError("slim_weight must be in [0, 1], got $(fixed_slim_weight)."))
     n_positions = length(residue_labels)
     for vector in vcat(source_bindings, [nmr_disorder])
         vector === nothing && continue
@@ -84,14 +104,24 @@ function _final_residue_labels(
 
         n = 1
         x = Float64(disprot == _RESIDUE_LABEL_BINDING)
-        for binding in source_bindings
+        slim_vote = NaN
+        for (index, binding) in enumerate(source_bindings)
             binding === nothing && continue
             value = binding[position]
             isnan(value) && continue
+            vote = clamp(Float64(value), 0.0, 1.0)
             n += 1
-            x += clamp(Float64(value), 0.0, 1.0)
+            # Single weight for SLiM: its vote is set aside and the mean of the
+            # other sources takes the remaining weight.
+            if !isnan(fixed_slim_weight) && index == lastindex(source_bindings)
+                slim_vote = vote
+                continue
+            end
+            x += vote
         end
-        binding_rate[position] = x / n
+        binding_rate[position] = isnan(slim_vote) ? x / n :
+                                 fixed_slim_weight * slim_vote +
+                                 (1 - fixed_slim_weight) * (x / (n - 1))
         n_sources[position] = n
     end
     (disorder = disorder, binding = binding_rate, n_sources = n_sources)
@@ -130,7 +160,7 @@ end
 
 """
     build_final_labels_table(dataset, uniprot_binding_sites, aggregated_labels,
-        chemical_shift_labels, slim_labels)
+        chemical_shift_labels, slim_labels; slim_weight = nothing)
 
 Combine DisProt labels, UniProt binding sites (script 18), PDB contacts
 (`Label_PDB_binding` of script 20), chemical shifts
@@ -149,6 +179,12 @@ elsewhere, PDB and chemical shift give a fraction, SLiM `1` inside an ELM
 instance and `0` on the other disordered residues); each source covering the
 residue weighs the same (`1/5` when all five do).
 
+With `slim_weight` (`SLIM_SINGLE_WEIGHT` = `1/5`), SLiM keeps that single
+weight wherever it votes instead of counting as one source among the covering
+ones: `b = slim_weight * slim + (1 - slim_weight) * (x / n)` over the other
+covering sources. On a residue covered by DisProt and SLiM only, SLiM then
+weighs `1/5` instead of `1/2`.
+
 Returns `(table, sources)`:
 - `table`: `protein_disprot_id`, `protein_id`, entry columns,
   `Label_aggregate_all_disorder` (`d` in `[0, 1]`) and
@@ -163,7 +199,8 @@ function build_final_labels_table(
         uniprot_binding_sites::AbstractDataFrame,
         aggregated_labels::AbstractDataFrame,
         chemical_shift_labels::AbstractDataFrame,
-        slim_labels::AbstractDataFrame
+        slim_labels::AbstractDataFrame;
+        slim_weight::Union{Nothing, Real} = nothing
 )
     _require_columns(dataset, [:protein_id, :protein_disprot_id, :residue_labels], "dataset")
     _require_columns(uniprot_binding_sites, [:protein_id, :residues_binding_in_uniprot],
@@ -209,7 +246,7 @@ function build_final_labels_table(
             get(slim_by_protein, entry.entry_id, nothing)]
         nmr_disorder = get(nmr_disorder_by_protein, entry.entry_id, nothing)
         labels = _final_residue_labels(residue_labels, bindings;
-            nmr_disorder = nmr_disorder)
+            nmr_disorder = nmr_disorder, slim_weight = slim_weight)
 
         covered = [binding !== nothing && any(!isnan, binding) for binding in bindings]
         # SLiM (last source) covers every disordered residue: listed when a motif is found.
@@ -254,7 +291,7 @@ const _FINAL_LABELS_COLUMN_DEFINITIONS = [
     "protein_id" => "UniProt accession of the dataset protein",
     _DATASET_ENTRY_COLUMN_DEFINITIONS...,
     "Label_aggregate_all_disorder" => "`d` in `[0, 1]`: mean disorder vote of DisProt (`0`/`1`) and NMR (`Label_chemical_shift_disorder`, when evaluable); e.g. `0.5` when DisProt calls the residue disordered and NMR ordered",
-    "Label_aggregate_all_binding" => "`b` in `[0, 1]` on residues with `d > 0`, aggregated separately from `d` (an NMR ordered call lowers `d`, not `b`): mean binding vote of the covering sources (DisProt `0`/`1`, UniProt `1` inside its binding sites only (not counted elsewhere), `Label_PDB_binding`, `Label_chemical_shift_binding`, `Label_SLiM`); `NaN` where `d = 0`"
+    "Label_aggregate_all_binding" => "`b` in `[0, 1]` on residues with `d > 0`, aggregated separately from `d` (an NMR ordered call lowers `d`, not `b`): mean binding vote of the covering sources (DisProt `0`/`1`, UniProt `1` inside its binding sites only (not counted elsewhere), `Label_PDB_binding`, `Label_chemical_shift_binding`, `Label_SLiM`); `NaN` where `d = 0`; with a single SLiM weight (`--slim_weight`), SLiM weighs that fraction wherever it votes and the other covering sources share the rest"
 ]
 
 """

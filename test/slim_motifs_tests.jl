@@ -60,14 +60,14 @@ end
     # Mutation entry (P12A), without the ELM classes index: it gets the
     # instances of its protein (no sequence check).
     entries = DataFrame(protein_id = ["P1", "P1"], protein_disprot_id = ["DP1", "DP1"],
-        entry_id = ["P1_engineering_1", "P1"],
-        state = ["engineering_mutation", "canonical"],
+        entry_id = ["P1_mutation_1", "P1"],
+        state = ["mutation", "canonical"],
         details = [missing, missing], sequence = [
             "MKTAYIAKRPLAPLAAAA", "MKTAYIAKRPLPPLAAAA"],
         residue_labels = fill("000011112222222000", 2))
     entries.details = Union{Missing, String}["P12A", missing]
     mutant = build_slim_labels_table(entries, elm_instances; logger = _ -> nothing)
-    @test mutant.entry_id == ["P1", "P1_engineering_1"]
+    @test mutant.entry_id == ["P1", "P1_mutation_1"]
     @test isequal(mutant.details, [missing, "P12A"])
     @test mutant.instances == ["LIG_b:5-7;DOC_a:11-13", "LIG_b:5-7;DOC_a:11-13"]
     @test _parse_label_vector(mutant.Label_SLiM[2])[11:13] == [1.0, 1.0, 1.0]
@@ -97,12 +97,12 @@ end
     @test build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
         ignore_x = false, logger = _ -> nothing).instances_lost[2] == "DOC_a:11-13"
     # Orthologue entries are tested the same way.
-    entries.entry_id[1] = "P1_engineering_2"
+    entries.entry_id[1] = "P1_mutation_2"
     entries.details[1] = "P12A"
     entries.sequence[1] = "MKTAYIAKRPLAPLAAAA"
-    engineering = build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
+    mutations = build_slim_labels_table(entries, elm_instances; elm_index = elm_index,
         logger = _ -> nothing)
-    @test engineering.instances_lost[2] == "DOC_a:11-13"
+    @test mutations.instances_lost[2] == "DOC_a:11-13"
 end
 
 @testitem "Variant sequences and instances on them" begin
@@ -124,4 +124,86 @@ end
     @test !_entry_keeps_instance(r"TAY", sequence, index, variants, 3, 5)
     # Entirely deleted.
     @test !_entry_keeps_instance(r".", sequence, index, variants, 4, 4)
+end
+
+@testitem "MoMaP instances: curation filter" begin
+    using Test
+    using IDRBindingDataset.DataFrames
+    using IDRBindingDataset: MOMAP_INSTANCE_COLUMNS, momap_experimental_instances
+
+    c = MOMAP_INSTANCE_COLUMNS
+    # One row per case: kept, kept (one accepted assessment among several),
+    # then dropped for the assessment, the reliability, a synthetic construct
+    # (no UniProt accession), unusable positions and PDB as only source.
+    accessions = ["P04637", "P04638", "P04639", "P04640", "SYNTHETIC_1", "P04641",
+        "P04642"]
+    n = length(accessions)
+    table = DataFrame([Symbol(c.instance_id) => ["i$(i)" for i in 1:n],
+        Symbol(c.accession) => accessions,
+        Symbol(c.start) => ["10", "10", "10", "10", "10", "20", "10"],
+        Symbol(c.stop) => ["15", "15", "15", "15", "15", "10", "15"],
+        Symbol(c.sequence) => fill("STAIL", n),
+        Symbol(c.class_id) => fill("PDZ_canonical", n),
+        Symbol(c.class_name) => fill("PDZ", n),
+        Symbol(c.consensus) => fill("[ST].[ILV]", n),
+        Symbol(c.sources) => ["MoMaP", "MoMaP", "MoMaP", "MoMaP", "MoMaP", "MoMaP",
+            "PDB"],
+        Symbol(c.logic) => ["true positive", "true positive;unknown", "false positive",
+            "true positive", "true positive", "true positive", "true positive"],
+        Symbol(c.reliability) => ["certain", "certain;likely", "certain",
+            "inconclusive", "certain", "certain", "certain"],
+        Symbol(c.species) => vcat(fill("Homo sapiens", 4), ["Synthetic"],
+            fill("Homo sapiens", 2))])
+
+    instances = momap_experimental_instances(table; logger = _ -> nothing)
+    @test instances.protein_id == ["P04637", "P04638"]
+    @test instances.start == [10, 10]
+    @test instances[!, :end] == [15, 15]
+    @test instances.consensus == ["[ST].[ILV]", "[ST].[ILV]"]
+    @test instances.class_id == ["PDZ_canonical", "PDZ_canonical"]
+    # The instances whose only source is PDB can be kept on request.
+    with_pdb = momap_experimental_instances(table; keep_pdb_only = true,
+        logger = _ -> nothing)
+    @test "P04642" in with_pdb.protein_id
+    # The isoform suffix is not part of the accession.
+    isoform = copy(table)
+    isoform[1, Symbol(c.accession)] = "P04637-2"
+    @test first(momap_experimental_instances(isoform;
+        logger = _ -> nothing).protein_id) == "P04637"
+    # Only the assessments asked for are accepted.
+    @test isempty(momap_experimental_instances(table;
+        reliability = ("unlikely",), logger = _ -> nothing).protein_id)
+end
+
+@testitem "MoMaP instances merged with the ELM ones" begin
+    using Test
+    using IDRBindingDataset.DataFrames
+    using IDRBindingDataset: MOMAP_CLASS_PREFIX, merge_momap_instances
+
+    elm = DataFrame([:protein_id => ["P1", "P1"], :ELMIdentifier => ["LIG_a", "DOC_b"],
+        :start => [10, 40], :end => [15, 46]])
+    momap = DataFrame([:protein_id => ["P1", "P1", "P1", "P2"],
+        :start => [10, 12, 60, 5], :end => [15, 18, 66, 9],
+        :class_id => ["PDZ_canonical", "SH3_canonical", "WW_canonical", "SH2"],
+        :class_name => ["PDZ", "SH3", "WW", "SH2"],
+        :consensus => ["[ST].[ILV]", "P..P", "PP.Y", missing],
+        :sequence => ["STAIL", "PAAP", "PPSY", "YANA"],
+        :sources => ["MoMaP", "MoMaP", "MoMaP", "MoMaP"],
+        :instance_id => ["i1", "i2", "i3", "i4"]])
+
+    merged = merge_momap_instances(elm, momap; window = 5, logger = _ -> nothing)
+    # Same bounds as LIG_a (exact) and within 5 residues of it: both are that
+    # motif, which keeps the curated ELM boundaries and class.
+    @test merged.counts.matched == 2
+    @test merged.counts.added == 2
+    # The ELM instances are kept, with the two MoMaP-only ones added.
+    @test merged.instances.ELMIdentifier == ["LIG_a", "DOC_b",
+        "$(MOMAP_CLASS_PREFIX)WW_canonical", "$(MOMAP_CLASS_PREFIX)SH2"]
+    @test merged.instances.start == [10, 40, 60, 5]
+    # Consensus of a MoMaP-only class: its regex, as an ELM class regex.
+    @test merged.regexes["$(MOMAP_CLASS_PREFIX)WW_canonical"] == r"PP.Y"
+    @test !haskey(merged.regexes, "$(MOMAP_CLASS_PREFIX)SH2")
+    # Without tolerance, only the instance with the exact bounds is the same.
+    @test merge_momap_instances(elm, momap; window = 0,
+        logger = _ -> nothing).counts.matched == 1
 end

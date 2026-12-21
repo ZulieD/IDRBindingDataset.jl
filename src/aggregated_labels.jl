@@ -16,10 +16,10 @@ using DataFrames
 # Entries: PDB entries identical to UniProt on the DisProt binding region ±
 # `binding_flank` residues give the `canonical` entry of the protein; PDB
 # entries carrying mutations there are grouped by their set of mutations, each
-# set giving an `engineering_mutation` entry (`<protein_id>_engineering_<n>`,
+# set giving an `mutation` entry (`<protein_id>_mutation_<n>`,
 # sequence with the mutations, `details` = `L27P;A30G`) analysed by the next
 # scripts as a protein of its own.
-# PDB entries below the identity filter are engineering mutations as well,
+# PDB entries below the identity filter are mutations as well,
 # carrying every variant of the construct: those carrying exactly the same
 # ones share an entry, which must observe at least one DisProt binding
 # residue. `variant_region` says where the variants sit, `observed_positions`
@@ -168,7 +168,7 @@ end
 Aggregate one entry of a protein. `pdb_rows` are the contacts-table rows of the
 PDB entries kept for this entry; `details` its mutations (`missing`: canonical
 entry). `entry_id` and `state` default to the canonical entry or to the first
-engineering mutation of the protein; `observed_positions` are the UniProt
+mutation of the protein; `observed_positions` are the UniProt
 positions its structures cover. Mismatched residues are not counted, except the mutations of the entry;
 UniProt binding sites give no vote on mutated residues. The PDB binding vote is given on DisProt binding
 residues (`pdb_binding_scope = :binding`, label `2`) or on all DisProt
@@ -238,10 +238,10 @@ function _protein_aggregated_labels_row(
     is_mutation = !ismissing(details)
     (protein_disprot_id = String(protein_disprot_id), protein_id = String(protein_id),
         entry_id = entry_id !== nothing ? String(entry_id) :
-                   is_mutation ? _engineering_entry_id(protein_id, 1) :
+                   is_mutation ? _mutation_entry_id(protein_id, 1) :
                    String(protein_id),
         state = state !== nothing ? String(state) :
-                is_mutation ? ENTRY_STATE_ENGINEERING : ENTRY_STATE_CANONICAL,
+                is_mutation ? ENTRY_STATE_MUTATION : ENTRY_STATE_CANONICAL,
         details = is_mutation ? String(details) : missing,
         variant_region = _variant_region(details, residue_labels),
         observed_positions = ismissing(observed_positions) ? missing :
@@ -263,12 +263,12 @@ end
         keep_no_info = true, keep_pdb_without_partner = false,
         min_identity = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank = BINDING_REGION_FLANK, remove_duplicates = true,
-        pdb_binding_scope = :binding, engineering = true,
-        engineering_min_binding_residues = 1)
+        pdb_binding_scope = :binding, group_mutations = true,
+        mutation_min_binding_residues = 1)
 
 Aggregate DisProt labels, UniProt binding sites (`build_uniprot_binding_sites_table`)
 and PDB contacts (`build_pdb_contacts_table`) into one row per entry: the
-`canonical` entry of a DisProt protein and one `engineering_mutation` entry
+`canonical` entry of a DisProt protein and one `mutation` entry
 per set of mutations seen in its PDB structures.
 
 PDB entries are used when their `status` is `ok` (or `no_heteromeric_partner`
@@ -281,14 +281,14 @@ DisProt binding region extended by `binding_flank` residues on each side go to
 the `canonical` entry; the others are grouped by their mutations there
 (`mutations` column of the contacts table), each group giving a `mutation`
 entry (`details`, e.g. `L27P;A30G`; sequence carrying the mutations). Other
-mismatched residues are not counted. With `engineering`, PDB entries below
+mismatched residues are not counted. With `group_mutations`, PDB entries below
 `min_identity` (that pass the other filters) are not discarded at once: they
-are engineering mutations carrying every variant of the construct
+are mutations carrying every variant of the construct
 (`_normalize_details`), structures carrying exactly the same ones sharing an
 entry, and each entry must observe at least
-`engineering_min_binding_residues` DisProt binding residues. Every engineering
+`mutation_min_binding_residues` DisProt binding residues. Every mutations
 mutation of a protein is numbered by its first variant
-(`<protein_id>_engineering_<n>`) and carries the positions its structures
+(`<protein_id>_mutation_<n>`) and carries the positions its structures
 cover (`observed_positions`). With `remove_duplicates`, PDB entries of
 the same entry with exactly the same contacts on DisProt binding residues are
 counted once (`_remove_duplicate_pdbs`): the one with the most observed
@@ -301,8 +301,8 @@ Only entries with at least one used PDB entry are returned. Returns
 `(table, pdb_log)` where `pdb_log` gives, for every contacts row, the entry it
 goes to (`entry_id`, empty when filtered before), whether it was used and why
 (`used`, `status:<status>`, `low_quality`, `low_identity` (below
-`min_identity`, engineering mutations disabled or no variant to group on),
-`engineering_no_binding_coverage` (construct observing too few binding
+`min_identity`, `group_mutations` disabled or no variant to group on),
+`mutation_no_binding_coverage` (construct observing too few binding
 residues), `ambiguous_mutation` (two residues
 observed at one mutated position), `no_resolved_position`, `duplicate`), with
 `duplicate_of` the kept entry for duplicates.
@@ -319,8 +319,8 @@ function build_aggregated_labels_table(
         binding_flank::Integer = BINDING_REGION_FLANK,
         remove_duplicates::Bool = true,
         pdb_binding_scope::Symbol = :binding,
-        engineering::Bool = true,
-        engineering_min_binding_residues::Integer = 1
+        group_mutations::Bool = true,
+        mutation_min_binding_residues::Integer = 1
 )
     _require_columns(dataset,
         [:protein_id, :protein_disprot_id, :sequence, :residue_labels], "dataset")
@@ -360,7 +360,7 @@ function build_aggregated_labels_table(
         add_to_group!(key, state, details, row) = push!(
             get!(groups, key, (state = state, details = details, rows = DataFrameRow[])).rows,
             row)
-        engineering_candidates = Tuple{Int, DataFrameRow}[] # (pdb_log row, contacts row)
+        mutation_candidates = Tuple{Int, DataFrameRow}[] # (pdb_log row, contacts row)
         log_start = nrow(pdb_log) + 1
         for row in eachrow(protein_rows)
             mutations = _binding_region_mutations(row.mutations, protected)
@@ -374,13 +374,14 @@ function build_aggregated_labels_table(
                 keep_no_info = keep_no_info)
                 "low_quality"
             elseif low_identity &&
-                   !(engineering && !ismissing(row.identity) && !isnan(row.identity))
+                   !(group_mutations && !ismissing(row.identity) &&
+                     !isnan(row.identity))
                 "low_identity"
             elseif low_identity
                 all_positions = [m[2] for m in _parse_mutations(row.mutations)]
                 !allunique(all_positions) ? "ambiguous_mutation" :
                 ismissing(row.resolved_positions) ? "no_resolved_position" :
-                "engineering_candidate"
+                "mutation_candidate"
             elseif !allunique(positions)
                 "ambiguous_mutation"
             elseif ismissing(row.resolved_positions)
@@ -399,20 +400,20 @@ function build_aggregated_labels_table(
                     reason == "used", reason, missing))
             if reason == "used"
                 add_to_group!(key,
-                    ismissing(details) ? ENTRY_STATE_CANONICAL : ENTRY_STATE_ENGINEERING,
+                    ismissing(details) ? ENTRY_STATE_CANONICAL : ENTRY_STATE_MUTATION,
                     details, row)
-            elseif reason == "engineering_candidate"
-                push!(engineering_candidates, (nrow(pdb_log), row))
+            elseif reason == "mutation_candidate"
+                push!(mutation_candidates, (nrow(pdb_log), row))
             end
         end
 
-        # PDB entries below the identity filter: an engineering mutation
+        # PDB entries below the identity filter: an mutation
         # carrying every variant of the construct, structures carrying exactly
         # the same ones sharing an entry. The construct must be aligned on the
         # DisProt binding region.
-        if !isempty(engineering_candidates)
+        if !isempty(mutation_candidates)
             by_variants = Dict{String, Vector{Int}}()
-            for (index, (_, row)) in enumerate(engineering_candidates)
+            for (index, (_, row)) in enumerate(mutation_candidates)
                 details = _normalize_details(row.mutations)
                 # Without a variant to tell it apart, the construct stays out.
                 ismissing(details) && continue
@@ -423,36 +424,36 @@ function build_aggregated_labels_table(
                 covered = Int[]
                 for m in members
                     append!(covered,
-                        _parse_residue_ranges(engineering_candidates[m][2].resolved_positions))
+                        _parse_residue_ranges(mutation_candidates[m][2].resolved_positions))
                 end
                 if !_covers_binding(covered, labels;
-                    min_residues = engineering_min_binding_residues)
+                    min_residues = mutation_min_binding_residues)
                     for m in members
-                        pdb_log.reason[engineering_candidates[m][1]] = "engineering_no_binding_coverage"
+                        pdb_log.reason[mutation_candidates[m][1]] = "mutation_no_binding_coverage"
                     end
                     continue
                 end
                 for m in members
-                    log_index, row = engineering_candidates[m]
+                    log_index, row = mutation_candidates[m]
                     pdb_log.used[log_index] = true
                     pdb_log.reason[log_index] = "used"
                     pdb_log.entry_id[log_index] = details
-                    add_to_group!(details, ENTRY_STATE_ENGINEERING, details, row)
+                    add_to_group!(details, ENTRY_STATE_MUTATION, details, row)
                 end
             end
         end
         for log_index in log_start:nrow(pdb_log)
-            pdb_log.reason[log_index] == "engineering_candidate" &&
+            pdb_log.reason[log_index] == "mutation_candidate" &&
                 (pdb_log.reason[log_index] = "low_identity")
         end
 
-        # Number the engineering mutations of the protein by their first
+        # Number the mutations of the protein by their first
         # variant, so that the numbering does not depend on the order of the
         # contacts table.
         entry_ids = Dict{String, String}("" => String(protein_id))
         for (n, key) in enumerate(sort!([k for k in keys(groups) if !isempty(k)];
             by = k -> (minimum(v.position for v in _parse_variants(k)), k)))
-            entry_ids[key] = _engineering_entry_id(protein_id, n)
+            entry_ids[key] = _mutation_entry_id(protein_id, n)
         end
 
         for key in sort!(collect(keys(groups)); by = k -> (!isempty(k), entry_ids[k]))
@@ -470,7 +471,7 @@ function build_aggregated_labels_table(
                     pdb_log.duplicate_of[log_index] = kept_pdb
                 end
             end
-            # Positions the structures of the entry cover (engineering only).
+            # Positions the structures of the entry cover (mutations only).
             observed = isempty(key) ? missing :
                        _merge_position_ranges((row.resolved_positions for row in kept)...)
             aggregated = _protein_aggregated_labels_row(protein_disprot_id, protein_id,
@@ -507,12 +508,12 @@ const _AGGREGATED_LABELS_COLUMN_DEFINITIONS = [
     _DATASET_ENTRY_COLUMN_DEFINITIONS...,
     _OBSERVED_POSITIONS_COLUMN_DEFINITION,
     _IDENTITY_TO_CANONICAL_COLUMN_DEFINITION,
-    "sequence" => "sequence of the entry (UniProt sequence; with the variants of `details` for an `engineering_mutation`)",
+    "sequence" => "sequence of the entry (UniProt sequence; with the variants of `details` for an `mutation`)",
     "n_pdb" => "number of PDB entries used for the entry (filters passed, duplicates removed, at least one observed residue)",
     "pdb_ids" => "PDB entries used (`;`-separated)",
     "has_uniprot" => "`true` when the protein has UniProt binding sites on disordered residues",
     "disprot" => "DisProt residue labels (`0`/`1`/`2`)",
-    "uniprot" => "UniProt track: `2` in a binding site, `0` elsewhere, `NaN` if no UniProt annotation (and on the variant residues of an `engineering_mutation`)",
+    "uniprot" => "UniProt track: `2` in a binding site, `0` elsewhere, `NaN` if no UniProt annotation (and on the variant residues of an `mutation`)",
     "pdb_N" => "number of used PDB entries where the residue is observed",
     "Label_PDB_binding" => "`p_pdb` in `[0, 1]` on DisProt binding residues (all disordered residues with `--pdb_binding_scope disorder`) observed in at least one used PDB: fraction of the `pdb_N` used PDB entries where the residue contacts a heteromeric partner chain; `NaN` elsewhere",
     "Label_Uniprot_binding" => "`0`/`1` UniProt binding site on DisProt disordered residues; `NaN` if no UniProt annotation (and on ordered residues)"

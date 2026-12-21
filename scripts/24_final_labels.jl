@@ -15,6 +15,7 @@ using IDRBindingDataset:
                          _write_artifact_readme,
                          _write_csv_gz,
                          build_final_labels_table,
+                         SLIM_SINGLE_WEIGHT,
                          read_final_dataset_csv,
                          remove_files
 
@@ -46,7 +47,7 @@ function parse_command_line(args)
         description = """
 Combine the five binding evidence sources into final residue labels, one row
 per dataset entry keyed by `protein_disprot_id`, `protein_id` and `entry_id`
-(canonical protein or engineering mutation of 20_aggregated_labels.jl /
+(canonical protein or mutation of 20_aggregated_labels.jl /
 22_chemical_shift_labels.jl; PDB, chemical shift and SLiM labels are read for
 the entry, UniProt sites give no vote on variant residues):
 DisProt labels, UniProt binding sites (18_uniprot_binding_sites.jl), PDB
@@ -93,6 +94,10 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "Input SLiM labels CSV (gzip) from 23_slim_motifs.jl."
         arg_type = String
         default = DEFAULT_SLIM_PATH
+        "--slim_weight"
+        help = "Single weight of the SLiM vote in the binding label (e.g. $(SLIM_SINGLE_WEIGHT) for 1/5, the share of one source among five): SLiM then keeps that weight wherever it votes and the other covering sources share the rest. Empty (default): SLiM counts as one source among the covering ones."
+        arg_type = String
+        default = ""
         "--output_dir"
         help = "Output directory for the CSV files and their README."
         arg_type = String
@@ -106,6 +111,8 @@ The script activates and instantiates `scripts/Project.toml` internally.
         aggregated_labels_path = normpath(parsed["aggregated_labels_path"]),
         chemical_shift_labels_path = normpath(parsed["chemical_shift_labels_path"]),
         slim_labels_path = normpath(parsed["slim_labels_path"]),
+        slim_weight = isempty(strip(parsed["slim_weight"])) ? nothing :
+                      parse(Float64, strip(parsed["slim_weight"])),
         output_dir = normpath(parsed["output_dir"])
     )
 end
@@ -137,12 +144,13 @@ function main()
     slim = read_string_csv(options.slim_labels_path,
         [:protein_disprot_id, :protein_id, :entry_id, :Label_SLiM])
 
-    result = build_final_labels_table(dataset, uniprot, aggregated, chemical_shift, slim)
+    result = build_final_labels_table(dataset, uniprot, aggregated, chemical_shift,
+        slim; slim_weight = options.slim_weight)
     table, sources = result.table, result.sources
     _write_csv_gz(table, output_path)
     _write_csv_gz(sources, sources_path)
 
-    n_engineering = count(==("engineering_mutation"), table.state)
+    n_mutations = count(==("mutation"), table.state)
     source_counts = [name => count(s -> name in split(s, ";"), sources.sources)
                      for name in FINAL_LABEL_SOURCES]
     combination_counts = sort!(combine(groupby(sources, :sources), nrow => :n), :n;
@@ -162,7 +170,7 @@ function main()
         title = "Final Residue Binding Labels (DisProt, UniProt, PDB, Chemical Shift, SLiM)",
         description = """
 One row per dataset entry: the `canonical` entry of each protein and its
-`engineering_mutation` entries (`details`: variants seen in PDB structures,
+`mutation` entries (`details`: variants seen in PDB structures,
 script 20, or BMRB entities, script 22, on the DisProt binding region ± flank,
 or every variant of a construct below the identity filter; structures and
 entities carrying exactly the same variants share an entry, `variant_region`
@@ -176,8 +184,8 @@ site only; elsewhere UniProt is not counted in `n`), PDB (`Label_PDB_binding`,
 fraction of used PDB entries in contact with a heteromeric partner), chemical
 shift (`Label_chemical_shift_binding`, fraction of free/bound pairs calling the
 residue binding) and SLiM (`Label_SLiM`, `1` inside a true-positive ELM
-instance, `0` on the other DisProt disordered residues). Each covering source weighs the same (`1/5` when all five cover the
-residue); residues with `d = 0` get no binding value. Disorder and binding are
+instance, `0` on the other DisProt disordered residues).
+$(options.slim_weight === nothing ? "Each covering source weighs the same (`1/5` when all five cover the residue)" : "SLiM keeps a single weight of $(options.slim_weight) wherever it votes and the other covering sources share the rest (`--slim_weight`)"); residues with `d = 0` get no binding value. Disorder and binding are
 two separate labels in `[0, 1]`: an NMR ordered call lowers `d`, never `b`
 (no combined `[0, 2]` label). `$(DEFAULT_SOURCES_FILENAME)` lists, per entry, the sources
 available, DisProt/NMR disorder disagreements and how many disordered residues
@@ -193,18 +201,20 @@ are covered by 1 to 5 binding sources.
             "SLiM labels" => _relpath_from_repo(options.slim_labels_path)],
         outputs = vcat(
             [
-                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(n_engineering) engineering mutations)",
+                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(n_mutations) mutations)",
                 DEFAULT_SOURCES_FILENAME => "$(nrow(sources)) entries"],
             ["Entries with source $(name)" => n for (name, n) in source_counts],
             coverage),
         parameters = [
-            "Source weighting" => "equal, 1/n over the sources covering the residue",
+            "Source weighting" => options.slim_weight === nothing ?
+                                 "equal, 1/n over the sources covering the residue" :
+                                 "SLiM at a single weight of $(options.slim_weight); the other covering sources share $(1 - options.slim_weight)",
             "Final label" => "disorder + binding"],
         columns = vcat(_FINAL_LABELS_COLUMN_DEFINITIONS,
             ["($(DEFAULT_SOURCES_FILENAME)) $(column)" => definition
              for (column, definition) in _FINAL_LABEL_SOURCES_COLUMN_DEFINITIONS]))
 
-    println("Final labels written to $(output_path) (entries=$(nrow(table)), engineering mutations=$(n_engineering)).")
+    println("Final labels written to $(output_path) (entries=$(nrow(table)), mutations=$(n_mutations)).")
     println("Entries per source:")
     for (name, n) in source_counts
         println("  ", rpad(name, 16), n)

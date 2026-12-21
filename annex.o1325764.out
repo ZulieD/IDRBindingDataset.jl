@@ -1,0 +1,66 @@
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+MoMaP : 14218 instances, 4108 citant ELM
+
+== Q4  positions du consensus ==
+  consensus apparie      : 11638 / 14218  (echecs 2580)
+  padding N-term mediane : 1.0
+  padding C-term mediane : 1.0
+  fixe         :   17225  (21.7 %)
+  determinant  :   20049  (25.2 %)
+  faible       :    8032  (10.1 %)
+  joker        :   34118  (43.0 %)
+  instances avec un X    : 506 ; dont citant ELM : 0 ; dont accession hash : 505
+
+== Q2/Q3  apport net ==
+  instances retenues (true positive + certain + non synthetique) : 11905
+    citant ELM      : 3921
+    sans ELM        : 7984
+  proteines MoMaP   : 6693
+  residus MoMaP     : 104021
+
+ELM : 4047 instances (filtre logic='true positive')
+
+== Q1  bornes des instances communes ==
+  bornes identiques        :    79  (2.0 %)
+  identiques a +/-1       :  2805  (69.3 %)
+  chevauchantes, decalees  :   934  (23.1 %)
+  sans instance MoMaP      :   229  (5.7 %)
+  decalage start mediane   : -1.0
+  decalage end   mediane   : 1.0
+  Jaccard residus mediane  : 0.75
+  couples (dstart, dend) les plus frequents :
+     (-1, 1) : 2120
+     (-1, 0) : 351
+     (0, 1) : 109
+     (1, 1) : 109
+     (-2, 1) : 106
+     (0, 2) : 98
+     (-4, 1) : 85
+     (-3, 1) : 50
+     (2, -1) : 44
+     (1, 0) : 43
+
+  residus ELM 28528 | MoMaP 104021 | intersection 25595 | union 106954
+  nouveaux residus apportes par MoMaP : 78426
+  residus ELM absents de MoMaP        : 2933
+  nouvelles proteines                 : 4209
+
+== methodes experimentales (ELM uniquement) ==
+   1778  mutation analysis
+    989  pull down
+    831  coimmunoprecipitation
+    651  glutathione s tranferase tag
+    580  protein kinase assay
+    520  western blot
+    518  x-ray crystallography
+    486  two hybrid
+    446  alanine scanning
+    396  isothermal titration calorimetry
+    362  sequence based prediction
+    243  competition binding
+    218  detection by mass spectrometry
+    211  nuclear magnetic resonance
+    205  not specified
+  (144 methodes distinctes ; MoMaP n'expose pas ce champ)
+
+Ecrit dans comparison/ : momap_specificity.tsv, momap_residue_labels.tsv, summary.json, boundary_mismatch.tsv

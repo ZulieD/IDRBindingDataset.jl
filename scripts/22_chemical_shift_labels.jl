@@ -11,7 +11,7 @@ using IDRBindingDataset:
                          CHEMICAL_SHIFT_CRITERIA,
                          CHEMICAL_SHIFT_DEFAULT_SETTINGS,
                          _CHEMICAL_SHIFT_LABELS_COLUMN_DEFINITIONS,
-                         ENTRY_STATE_ENGINEERING,
+                         ENTRY_STATE_MUTATION,
                          _relpath_from_repo,
                          _write_artifact_readme,
                          _write_csv_gz,
@@ -52,15 +52,15 @@ from free-state shifts, binding from comparable free/bound pairs.
 
 Input: `disprot_bmrb_mapping.csv.gz` (21_disprot_bmrb_mapping.jl) and the BMRB
 entries cached by that script. Each shift list goes to an entry: `canonical`,
-or an `engineering_mutation` when its BMRB entity has variants
+or an `mutation` when its BMRB entity has variants
 (substitutions, deletions, insertions) on the DisProt binding region ±
 `--binding_flank` residues; free and bound lists are paired within an entry.
-Lists below `--min_identity` are engineering mutations as well, carrying every
+Lists below `--min_identity` are mutations as well, carrying every
 variant of their construct: those carrying exactly the same ones share an
 entry when the group has at least one free list (bound lists optional; free
 only gives disorder labels). An entry reuses the identifier of the entry of
 script 20 carrying exactly the same variants, otherwise it is numbered after
-them (`--no_engineering` to discard these lists). Outputs, keyed by
+them (`--no_mutations` to discard these lists). Outputs, keyed by
 `protein_disprot_id`, `protein_id` and `entry_id`:
 - `chemical_shift_labels.csv.gz`: one row per entry with the two separate
   labels in [0, 1] `Label_chemical_shift_disorder` and
@@ -71,7 +71,7 @@ them (`--no_engineering` to discard these lists). Outputs, keyed by
   for information only, the field and the spectrometer (never used to accept
   or reject a comparison);
 - `dataset_entries.csv.gz`: the dataset entries of `--dataset_path` plus the
-  engineering mutations found by NMR (input of scripts 23 to 25).
+  mutations found by NMR (input of scripts 23 to 25).
 
 Run from repository root:
   julia scripts/22_chemical_shift_labels.jl
@@ -184,13 +184,13 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "Minimum run of consecutive binding residues."
         arg_type = Int
         default = defaults.min_run_binding
-        "--no_engineering"
-        help = "Discard the lists below --min_identity instead of building engineering mutations (lists carrying exactly the same variants, at least one free list)."
+        "--no_mutations"
+        help = "Discard the lists below --min_identity instead of building mutations (lists carrying exactly the same variants, at least one free list)."
         action = :store_true
-        "--engineering_min_binding_residues"
+        "--mutation_min_binding_residues"
         help = "DisProt binding residues (label 2) a construct below the identity filter must cover (0: no condition)."
         arg_type = Int
-        default = defaults.engineering_min_binding_residues
+        default = defaults.mutation_min_binding_residues
         "--min_common_residues"
         help = "Residues with H/N in both free and bound states needed to compare them."
         arg_type = Int
@@ -231,8 +231,8 @@ The script activates and instantiates `scripts/Project.toml` internally.
             min_common_residues = parsed["min_common_residues"],
             binding_run_mode = Symbol(parsed["binding_run_mode"]),
             p_disorder_threshold = parsed["p_disorder_threshold"],
-            engineering = !parsed["no_engineering"],
-            engineering_min_binding_residues = parsed["engineering_min_binding_residues"]))
+            group_mutations = !parsed["no_mutations"],
+            mutation_min_binding_residues = parsed["mutation_min_binding_residues"]))
     (
         dataset_path = normpath(parsed["dataset_path"]),
         mapping_path = normpath(parsed["mapping_path"]),
@@ -299,8 +299,8 @@ deletions, insertions: `canonical` without variant there, otherwise a
 `mutation` entry `<protein_id>_<variants>`, e.g. `L37A`, `L40del`,
 `40_41insGG`); free and bound lists are paired within an entry only. The
 entity needs at least $(options.settings.min_identity) identity overall;
-mismatched residues elsewhere are not used. $(options.settings.engineering ? "Lists below this identity are engineering mutations carrying every variant of their construct: those carrying exactly the same ones share an entry when the group has at least one free list (bound lists optional: free only gives disorder labels) covering at least $(options.settings.engineering_min_binding_residues) DisProt binding residue(s) (`engineering_no_free_state`, `engineering_no_binding_coverage`: groups not used). An entry reuses the identifier of the entry of script 20 carrying exactly the same variants." : "Lists below this identity are discarded.") `$(ENTRIES_FILENAME)` is the
-dataset entries file with the engineering mutations found by NMR,
+mismatched residues elsewhere are not used. $(options.settings.group_mutations ? "Lists below this identity are mutations carrying every variant of their construct: those carrying exactly the same ones share an entry when the group has at least one free list (bound lists optional: free only gives disorder labels) covering at least $(options.settings.mutation_min_binding_residues) DisProt binding residue(s) (`mutation_no_free_state`, `mutation_no_binding_coverage`: groups not used). An entry reuses the identifier of the entry of script 20 carrying exactly the same variants." : "Lists below this identity are discarded.") `$(ENTRIES_FILENAME)` is the
+dataset entries file with the mutations found by NMR,
 read by scripts 23 to 25.
 """,
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "22_chemical_shift_labels.jl")),
@@ -314,15 +314,15 @@ read by scripts 23 to 25.
             ["accepted comparisons" => count(comparisons.accepted)],
             criterion_counts,
             [
-                ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_nmr_entries) engineering mutations added by NMR)",
-                "labels: engineering mutations" =>
-                    count(==(ENTRY_STATE_ENGINEERING), result.labels.state),
+                ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_nmr_entries) mutations added by NMR)",
+                "labels: mutations" =>
+                    count(==(ENTRY_STATE_MUTATION), result.labels.state),
                 "Proteins that failed" => join(result.failed_proteins, ", ")]),
         parameters = [string(k) => v for (k, v) in pairs(options.settings)],
         columns = _CHEMICAL_SHIFT_LABELS_COLUMN_DEFINITIONS)
 
-    println("Chemical shift labels written to $(options.output_dir) (entries=$(nrow(result.labels)), shift lists used=$(count(result.lists.used))/$(nrow(result.lists)), engineering mutations=$(count(==(ENTRY_STATE_ENGINEERING), result.labels.state)), failed=$(length(result.failed_proteins))).")
-    println("Dataset entries written to $(entries_path) ($(nrow(entries)) entries, $(n_nmr_entries) engineering mutations added by NMR).")
+    println("Chemical shift labels written to $(options.output_dir) (entries=$(nrow(result.labels)), shift lists used=$(count(result.lists.used))/$(nrow(result.lists)), mutations=$(count(==(ENTRY_STATE_MUTATION), result.labels.state)), failed=$(length(result.failed_proteins))).")
+    println("Dataset entries written to $(entries_path) ($(nrow(entries)) entries, $(n_nmr_entries) mutations added by NMR).")
     nothing
 end
 

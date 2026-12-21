@@ -98,32 +98,32 @@ end
     @test deduplicated.pdb_log.duplicate_of[2] == "1aaa"
 
     # A PDB/UniProt identity < 0.95 is not used for the canonical entry:
-    # without engineering mutations it is discarded...
+    # without mutations it is discarded...
     low_identity = copy(contacts)
     low_identity.identity[2] = 0.85
     low_identity.mismatch_positions[2] = "3"
     low_identity.mutations[2] = "T3S"
-    filtered = build(low_identity; engineering = false)
+    filtered = build(low_identity; group_mutations = false)
     @test only(filtered.table.pdb_ids) == "1AAA"
     @test filtered.pdb_log.reason[2] == "low_identity"
     # Above the filter, its variant on the binding region makes it an entry of
     # its own, so both structures are used.
     @test sum(build(low_identity; min_identity = 0.8).table.n_pdb) == 2
-    # ... with them (default) it gives an engineering mutation (it observes the
+    # ... with them (default) it gives an mutation (it observes the
     # DisProt binding residue 5).
-    engineering = build(low_identity)
-    @test engineering.table.entry_id == ["P1", "P1_engineering_1"]
-    @test engineering.table.state == ["canonical", "engineering_mutation"]
-    @test engineering.table.pdb_ids == ["1AAA", "2BBB"]
-    @test isequal(engineering.table.details, [missing, "T3S"])
-    @test isequal(engineering.table.observed_positions, [missing, "3-6"])
-    @test ismissing(engineering.table.identity_to_canonical[1])
-    @test engineering.pdb_log.reason[2] == "used"
-    @test engineering.pdb_log.entry_id[2] == "P1_engineering_1"
+    mutations = build(low_identity)
+    @test mutations.table.entry_id == ["P1", "P1_mutation_1"]
+    @test mutations.table.state == ["canonical", "mutation"]
+    @test mutations.table.pdb_ids == ["1AAA", "2BBB"]
+    @test isequal(mutations.table.details, [missing, "T3S"])
+    @test isequal(mutations.table.observed_positions, [missing, "3-6"])
+    @test ismissing(mutations.table.identity_to_canonical[1])
+    @test mutations.pdb_log.reason[2] == "used"
+    @test mutations.pdb_log.entry_id[2] == "P1_mutation_1"
     # Not observing any binding residue: discarded.
     no_binding = copy(low_identity)
     no_binding.resolved_positions[2] = "1-3"
-    @test build(no_binding).pdb_log.reason[2] == "engineering_no_binding_coverage"
+    @test build(no_binding).pdb_log.reason[2] == "mutation_no_binding_coverage"
 
     # Mutations: DisProt binding residue 5, protected region 2-6 (± 3 residues).
     # 1aaa mutated on 1 (outside): canonical entry, residue 1 not counted.
@@ -135,16 +135,16 @@ end
     @test outside.pdb_log.entry_id[1] == "P1"
     @test _parse_label_vector(only(outside.table.pdb_N)) == [0, 1, 2, 2, 1, 1]
 
-    # 1aaa mutated on the binding residue 5 (in contact): an engineering mutation.
+    # 1aaa mutated on the binding residue 5 (in contact): an mutation.
     mutated.mismatch_positions[1] = "5"
     mutated.mutations[1] = "Y5W"
     mutated.resolved_positions[1] = "1-6"
     mutated.contact_positions[1] = "5"
     inside = build(mutated)
     @test inside.pdb_log.reason[1] == "used"
-    @test inside.pdb_log.entry_id[1] == "P1_engineering_1"
-    @test inside.table.entry_id == ["P1", "P1_engineering_1"]
-    @test inside.table.state == ["canonical", "engineering_mutation"]
+    @test inside.pdb_log.entry_id[1] == "P1_mutation_1"
+    @test inside.table.entry_id == ["P1", "P1_mutation_1"]
+    @test inside.table.state == ["canonical", "mutation"]
     @test isequal(inside.table.variant_region, [missing, "binding"])
     @test isequal(inside.table.details, [missing, "Y5W"])
     @test inside.table.sequence == ["MKTAYI", "MKTAWI"]
@@ -159,11 +159,11 @@ end
     @test isequal(_parse_label_vector(mutant.Label_Uniprot_binding),
         [NaN, NaN, 1.0, 0.0, NaN, 0.0])
 
-    # Dataset entries: both canonical proteins and the engineering mutation.
+    # Dataset entries: both canonical proteins and the mutation.
     entries = build_dataset_entries(dataset, inside.table)
     @test names(entries)[1:5] == ["protein_disprot_id", "protein_id", "entry_id",
         "state", "details"]
-    @test entries.entry_id == ["P1", "P1_engineering_1", "P2"]
+    @test entries.entry_id == ["P1", "P1_mutation_1", "P2"]
     @test entries.sequence == ["MKTAYI", "MKTAWI", "MKT"]
     @test entries.residue_labels == ["001121", "001121", "012"]
 
@@ -172,7 +172,7 @@ end
     mutated.mutations[1] = "I6P"
     no_flank = build(mutated; binding_flank = 0)
     @test no_flank.pdb_log.entry_id[1] == "P1"
-    @test build(mutated).pdb_log.entry_id[1] == "P1_engineering_1"
+    @test build(mutated).pdb_log.entry_id[1] == "P1_mutation_1"
     @test build(mutated).table.details[2] == "I6P"
 
     # Two residues observed at one mutated position: not used.
@@ -224,21 +224,21 @@ end
     @test only(all_entries.table.n_pdb) == 5
 end
 
-@testitem "Engineering mutations: variants, region and identity" begin
+@testitem "Mutations: variants, region and identity" begin
     using Test
     using IDRBindingDataset.DataFrames
     using IDRBindingDataset: _normalize_details, _variant_region, _variant_identity,
-                             _covers_binding, _engineering_entry_id,
-                             _engineering_entry_number, _engineering_registry,
+                             _covers_binding, _mutation_entry_id,
+                             _mutation_entry_number, _mutation_registry,
                              _merge_position_ranges, build_dataset_entries,
                              VARIANT_REGIONS
 
     sequence = "MKTAYIAKQRDEFGHLNSWV"
     # DisProt: binding 5-6, disordered 3-4 and 7, ordered elsewhere.
     labels = [0, 0, 1, 1, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    @test _engineering_entry_id("P1", 2) == "P1_engineering_2"
-    @test _engineering_entry_number("P1_engineering_2") == 2
-    @test _engineering_entry_number("P1") == 0
+    @test _mutation_entry_id("P1", 2) == "P1_mutation_2"
+    @test _mutation_entry_number("P1_mutation_2") == 2
+    @test _mutation_entry_number("P1") == 0
 
     # The variants are the key of an entry: same variants, same key.
     @test _normalize_details("A7G;K2R") == "K2R;A7G"
@@ -270,16 +270,16 @@ end
     @test !_covers_binding(12:20, labels)
     @test !_covers_binding(1:14, labels; min_residues = 3)
 
-    # Entries: an engineering row becomes an entry, its covered positions grow
+    # Entries: an mutations row becomes an entry, its covered positions grow
     # when another source carrying exactly the same variants joins it.
     dataset = DataFrame(protein_id = ["P1"], protein_disprot_id = ["DP1"],
         sequence = [sequence], residue_labels = [join(labels)])
-    pdb_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_engineering_1"],
-        state = ["engineering_mutation"], details = ["A7G"],
+    pdb_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_mutation_1"],
+        state = ["mutation"], details = ["A7G"],
         observed_positions = ["5-20"])
     entries = build_dataset_entries(dataset, pdb_table)
-    @test entries.entry_id == ["P1", "P1_engineering_1"]
-    @test entries.state == ["canonical", "engineering_mutation"]
+    @test entries.entry_id == ["P1", "P1_mutation_1"]
+    @test entries.state == ["canonical", "mutation"]
     @test entries.sequence[2] == "MKTAYIGKQRDEFGHLNSWV"
     @test isequal(entries.observed_positions, [missing, "5-20"])
     @test isequal(entries.variant_region, [missing, "disorder"])
@@ -290,29 +290,29 @@ end
         "variant_region", "observed_positions", "identity_to_canonical"]
 
     # The registry gives the entry of a set of variants and the last number.
-    registry = _engineering_registry(entries)
-    @test registry["P1"].ids == Dict("A7G" => "P1_engineering_1")
+    registry = _mutation_registry(entries)
+    @test registry["P1"].ids == Dict("A7G" => "P1_mutation_1")
     @test registry["P1"].n_max == 1
 
     # Same variants: the entry grows (positions 1-20 covered).
-    nmr_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_engineering_1"],
-        state = ["engineering_mutation"], details = ["A7G"],
+    nmr_table = DataFrame(protein_id = ["P1"], entry_id = ["P1_mutation_1"],
+        state = ["mutation"], details = ["A7G"],
         observed_positions = ["1-10"])
     updated = build_dataset_entries(entries, nmr_table)
     @test nrow(updated) == 2
     @test updated.observed_positions[2] == "1-20"
     @test updated.identity_to_canonical[2] == 0.95
     # Other variants: another entry.
-    other = DataFrame(protein_id = ["P1"], entry_id = ["P1_engineering_2"],
-        state = ["engineering_mutation"], details = ["K2R;A7G"],
+    other = DataFrame(protein_id = ["P1"], entry_id = ["P1_mutation_2"],
+        state = ["mutation"], details = ["K2R;A7G"],
         observed_positions = ["1-20"])
     two = build_dataset_entries(entries, other)
-    @test two.entry_id == ["P1", "P1_engineering_1", "P1_engineering_2"]
+    @test two.entry_id == ["P1", "P1_mutation_1", "P1_mutation_2"]
     @test two.sequence[3] == "MRTAYIGKQRDEFGHLNSWV"
     @test two.variant_region[3] == "complete"      # K2R ordered, A7G disordered
 end
 
-@testitem "PDB engineering mutations" begin
+@testitem "PDB mutations" begin
     using Test
     using IDRBindingDataset.DataFrames
     using IDRBindingDataset: build_aggregated_labels_table, build_dataset_entries,
@@ -339,8 +339,8 @@ end
     result = build_aggregated_labels_table(dataset, uniprot, contacts;
         remove_duplicates = false)
     table = result.table
-    @test table.entry_id == ["P1", "P1_engineering_1", "P1_engineering_2"]
-    @test table.state == ["canonical", "engineering_mutation", "engineering_mutation"]
+    @test table.entry_id == ["P1", "P1_mutation_1", "P1_mutation_2"]
+    @test table.state == ["canonical", "mutation", "mutation"]
     # Entry 1 (2bbb + 3ccc, same variants): observed positions of both.
     @test table.details[2] == "K2R;A7G"
     @test table.observed_positions[2] == "1-16"
@@ -364,18 +364,18 @@ end
     @test isnan(_parse_label_vector(table.uniprot[2])[2])
     @test _parse_label_vector(table.uniprot[2])[5] == 2.0
     log = result.pdb_log
-    @test log.reason == ["used", "used", "used", "used", "engineering_no_binding_coverage"]
+    @test log.reason == ["used", "used", "used", "used", "mutation_no_binding_coverage"]
     @test isequal(log.entry_id,
-        ["P1", "P1_engineering_1", "P1_engineering_1", "P1_engineering_2", missing])
+        ["P1", "P1_mutation_1", "P1_mutation_1", "P1_mutation_2", missing])
 
-    # The dataset entries carry the engineering mutations.
+    # The dataset entries carry the mutations.
     entries = build_dataset_entries(dataset, table)
-    @test entries.state == ["canonical", "engineering_mutation", "engineering_mutation"]
+    @test entries.state == ["canonical", "mutation", "mutation"]
     @test entries.sequence[3] == "MKTAYISKQRDEFGHLNSWV"
 
     # Without them: low_identity, as before.
     without = build_aggregated_labels_table(dataset, uniprot, contacts;
-        remove_duplicates = false, engineering = false)
+        remove_duplicates = false, group_mutations = false)
     @test without.table.entry_id == ["P1"]
     @test count(==("low_identity"), without.pdb_log.reason) == 4
 end

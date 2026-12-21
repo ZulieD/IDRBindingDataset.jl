@@ -1,0 +1,9 @@
+julia version 1.12.7
+ELM instances: 4283 lines in data/scratch/elm/instances.tsv
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+MoMaP export not found (/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/raw/momap/momap_instances.tdt): ELM instances only.
+ELM instances kept: 2774 of 4277 (InstanceLogic true positive; types DEG, DOC, LIG)
+Instances lost by mutations (motif broken): 13
+SLiM labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/elm/slim_labels/slim_labels.csv.gz (entries=3700).
+  entries with an ELM instance in a disordered region: 427
+  annotated instances: 712, SLiM residues: 4727

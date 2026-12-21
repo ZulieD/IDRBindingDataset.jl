@@ -11,7 +11,7 @@ using Plots
 using IDRBindingDataset:
                          BINDING_REGION_FLANK,
                          PDB_CONTACT_MIN_MAPPING_IDENTITY,
-                         ENTRY_STATE_ENGINEERING,
+                         ENTRY_STATE_MUTATION,
                          PDB_LABEL_MAX_RESOLUTION,
                          _AGGREGATED_LABELS_COLUMN_DEFINITIONS,
                          _parse_label_vector,
@@ -34,7 +34,7 @@ const DEFAULT_OUTPUT_DIR = normpath(joinpath(
     REPO_ROOT, "data", "derived", "aggregated_labels"))
 const DEFAULT_OUTPUT_FILENAME = "aggregated_labels.csv.gz"
 const DEFAULT_PDB_LOG_FILENAME = "aggregated_labels_pdb_log.csv.gz"
-# Dataset entries (canonical + engineering mutations) read by scripts 21 to 25.
+# Dataset entries (canonical + mutations) read by scripts 21 to 25.
 const DEFAULT_ENTRIES_FILENAME = "dataset_entries.csv.gz"
 # Binding labels on [0, 1]: 0 grey, 1 red (white = not covered).
 const BINDING_COLORS = cgrad([:grey80, :red])
@@ -52,18 +52,18 @@ and heteromeric PDB contacts (19_pdb_contacts.jl) into residue-level binding
 labels. One row per entry with at least one used PDB entry, keyed by
 `protein_disprot_id`, `protein_id` and `entry_id`: the `canonical` entry
 (PDB entries identical to UniProt on the DisProt binding region ±
-`--binding_flank` residues) and one `engineering_mutation` entry per set of
+`--binding_flank` residues) and one `mutation` entry per set of
 mutations seen there in PDB structures (`details`, e.g. `L27P;A30G`;
 `sequence` carrying the mutations). PDB entries below `--min_identity` are
-engineering mutations as well, carrying every variant of their construct:
+mutations as well, carrying every variant of their construct:
 those carrying exactly the same ones share an entry
-(`<protein_id>_engineering_<n>`, `details` = all their variants,
+(`<protein_id>_mutation_<n>`, `details` = all their variants,
 `observed_positions`, `identity_to_canonical`) when they observe at least
-`--engineering_min_binding_residues` DisProt binding residues
-(`--no_engineering` to discard them). `variant_region` says where the variants
+`--mutation_min_binding_residues` DisProt binding residues
+(`--no_mutations` to discard them). `variant_region` says where the variants
 sit (`binding`, `disorder`, `order`, `complete`).
 `dataset_entries.csv.gz` lists every
-dataset protein (canonical) plus the engineering mutations, with
+dataset protein (canonical) plus the mutations, with
 their sequence: scripts 21 to 25 analyse each entry as a protein of its own.
 
 PDB entries are filtered here: status (`ok`, plus homo-oligomers with
@@ -115,11 +115,11 @@ The script activates and instantiates `scripts/Project.toml` internally.
         help = "Do not use PDB entries whose PDB/UniProt sequence identity is below this value."
         arg_type = Float64
         default = PDB_CONTACT_MIN_MAPPING_IDENTITY
-        "--no_engineering"
-        help = "Discard the PDB entries below --min_identity instead of grouping them into engineering mutations."
+        "--no_mutations"
+        help = "Discard the PDB entries below --min_identity instead of grouping them into mutations."
         action = :store_true
-        "--engineering_min_binding_residues"
-        help = "DisProt binding residues (label 2) an engineering mutation below the identity filter must observe."
+        "--mutation_min_binding_residues"
+        help = "DisProt binding residues (label 2) an mutation below the identity filter must observe."
         arg_type = Int
         default = 1
         "--pdb_binding_scope"
@@ -160,8 +160,8 @@ The script activates and instantiates `scripts/Project.toml` internally.
         binding_flank = parsed["binding_flank"],
         remove_duplicates = !parsed["keep_duplicates"],
         pdb_binding_scope = Symbol(parsed["pdb_binding_scope"]),
-        engineering = !parsed["no_engineering"],
-        engineering_min_binding_residues = parsed["engineering_min_binding_residues"],
+        group_mutations = !parsed["no_mutations"],
+        mutation_min_binding_residues = parsed["mutation_min_binding_residues"],
         plot_dir = isempty(parsed["plot_dir"]) ? nothing : normpath(parsed["plot_dir"]),
         output_dir = normpath(parsed["output_dir"])
     )
@@ -228,15 +228,15 @@ function main()
         min_identity = options.min_identity, binding_flank = options.binding_flank,
         remove_duplicates = options.remove_duplicates,
         pdb_binding_scope = options.pdb_binding_scope,
-        engineering = options.engineering,
-        engineering_min_binding_residues = options.engineering_min_binding_residues)
+        group_mutations = options.group_mutations,
+        mutation_min_binding_residues = options.mutation_min_binding_residues)
     table, pdb_log = result.table, result.pdb_log
 
     _write_csv_gz(table, output_path)
     _write_csv_gz(pdb_log, pdb_log_path)
     entries = build_dataset_entries(dataset, table)
     _write_csv_gz(entries, entries_path)
-    n_engineering_entries = count(==(ENTRY_STATE_ENGINEERING), entries.state)
+    n_mutation_entries = count(==(ENTRY_STATE_MUTATION), entries.state)
 
     if options.plot_dir !== nothing
         mkpath(options.plot_dir)
@@ -256,10 +256,10 @@ function main()
         description = """
 One row per entry with at least one used PDB entry: the `canonical` entry of a
 DisProt protein (PDB entries identical to UniProt on the DisProt binding region
-± $(options.binding_flank) residues) and one `engineering_mutation` entry per
+± $(options.binding_flank) residues) and one `mutation` entry per
 set of mutations seen there in PDB structures (`details`; `sequence` carries
 them).
-$(options.engineering ? "PDB entries below the identity filter are engineering mutations as well, carrying every variant of their construct: those carrying exactly the same ones share an entry, when they observe at least $(options.engineering_min_binding_residues) DisProt binding residue(s)." : "PDB entries below the identity filter are discarded.") Every engineering mutation is numbered (`<protein_id>_engineering_<n>`) and carries `variant_region` (`binding`, `disorder`, `order` or `complete`), `observed_positions` and `identity_to_canonical`.
+$(options.group_mutations ? "PDB entries below the identity filter are mutations as well, carrying every variant of their construct: those carrying exactly the same ones share an entry, when they observe at least $(options.mutation_min_binding_residues) DisProt binding residue(s)." : "PDB entries below the identity filter are discarded.") Every mutation is numbered (`<protein_id>_mutation_<n>`) and carries `variant_region` (`binding`, `disorder`, `order` or `complete`), `observed_positions` and `identity_to_canonical`.
 Each vector column
 has one value per residue of the UniProt sequence (`NaN` = not covered).
 PDB evidence counts, for each residue, the used PDB entries where it is
@@ -272,7 +272,7 @@ contacts table, the entry it goes to, whether it was used and why
 (`duplicate`: exactly the same contacts on DisProt binding residues as the kept
 PDB entry `duplicate_of`). `$(DEFAULT_ENTRIES_FILENAME)` is the dataset with
 one row per entry (all dataset proteins as `canonical`, plus the
-`engineering_mutation` entries with their sequence), read by scripts 21 to 25.
+`mutation` entries with their sequence), read by scripts 21 to 25.
 """,
         script_relpath = _relpath_from_repo(joinpath(@__DIR__, "20_aggregated_labels.jl")),
         inputs = ["Dataset" => _relpath_from_repo(options.dataset_path),
@@ -281,9 +281,9 @@ one row per entry (all dataset proteins as `canonical`, plus the
             "PDB contacts" => _relpath_from_repo(options.pdb_contacts_path)],
         outputs = vcat(
             [
-                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(count(==("canonical"), table.state)) canonical, $(count(==(ENTRY_STATE_ENGINEERING), table.state)) engineering)",
+                DEFAULT_OUTPUT_FILENAME => "$(nrow(table)) entries ($(count(==("canonical"), table.state)) canonical, $(count(==(ENTRY_STATE_MUTATION), table.state)) mutations)",
                 DEFAULT_PDB_LOG_FILENAME => "$(nrow(pdb_log)) protein/PDB pairs",
-                DEFAULT_ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_engineering_entries) engineering mutations)"],
+                DEFAULT_ENTRIES_FILENAME => "$(nrow(entries)) entries ($(n_mutation_entries) mutations)"],
             ["PDB pairs: $(row.reason)" => row.n for row in eachrow(reason_counts)]),
         parameters = ["Maximum resolution (Å, strict)" => options.max_resolution,
             "Use PDB without resolution" => options.keep_no_resolution,
@@ -293,10 +293,10 @@ one row per entry (all dataset proteins as `canonical`, plus the
             "Mutation entries from DisProt binding residues ± (residues)" =>
                 options.binding_flank,
             "Remove duplicate PDB entries" => options.remove_duplicates,
-            "Engineering mutations (PDB below the identity filter)" =>
-                options.engineering,
-            "Engineering: minimum DisProt binding residues observed" =>
-                options.engineering_min_binding_residues,
+            "Mutations (PDB below the identity filter)" =>
+                options.group_mutations,
+            "Mutations: minimum DisProt binding residues observed" =>
+                options.mutation_min_binding_residues,
             "PDB binding vote on" =>
                 options.pdb_binding_scope == :binding ?
                 "DisProt binding residues (label 2)" :
@@ -307,8 +307,8 @@ one row per entry (all dataset proteins as `canonical`, plus the
     for row in eachrow(reason_counts)
         println("  ", rpad(row.reason, 34), row.n)
     end
-    println("Aggregated labels written to $(output_path) (entries=$(nrow(table)): canonical=$(count(==("canonical"), table.state)), engineering=$(count(==(ENTRY_STATE_ENGINEERING), table.state)); PDB pairs used=$(count(pdb_log.used))/$(nrow(pdb_log))).")
-    println("Dataset entries written to $(entries_path) (entries=$(nrow(entries)), engineering=$(n_engineering_entries)).")
+    println("Aggregated labels written to $(output_path) (entries=$(nrow(table)): canonical=$(count(==("canonical"), table.state)), mutations=$(count(==(ENTRY_STATE_MUTATION), table.state)); PDB pairs used=$(count(pdb_log.used))/$(nrow(pdb_log))).")
+    println("Dataset entries written to $(entries_path) (entries=$(nrow(entries)), mutations=$(n_mutation_entries)).")
     nothing
 end
 

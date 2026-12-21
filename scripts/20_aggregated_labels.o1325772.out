@@ -1,0 +1,21 @@
+julia version 1.12.7
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+Precompiling packages...
+   6494.4 ms  ✓ IDRBindingDataset
+  1 dependency successfully precompiled in 28 seconds. 239 already precompiled.
+  24 dependencies precompiled but different versions are currently loaded (ArgTools, Base64, Dates, Downloads, JuliaSyntaxHighlighting, LibCURL, LibCURL_jll, LibGit2, LibGit2_jll, LibSSH2_jll, Logging, Markdown, MozillaCACerts_jll, NetworkOptions, OpenSSL_jll, Pkg, Printf, StyledStrings, TOML, Tar, UUIDs, Zlib_jll, nghttp2_jll and p7zip_jll). Restart julia to access the new versions. Otherwise, 153 dependents of these packages may trigger further precompilation to work with the unexpected versions.
+ERROR: LoadError: TypeError: non-boolean (Vector{Tuple{Char, Int64, Char}}) used in boolean context
+Stacktrace:
+ [1] build_aggregated_labels_table(dataset::DataFrame, uniprot_binding_sites::DataFrame, pdb_contacts::DataFrame; max_resolution::Float64, keep_no_resolution::Bool, keep_no_info::Bool, keep_pdb_without_partner::Bool, min_identity::Float64, binding_flank::Int64, remove_duplicates::Bool, pdb_binding_scope::Symbol, mutations::Bool, mutation_min_binding_residues::Int64)
+   @ IDRBindingDataset /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/src/aggregated_labels.jl:376
+ [2] main()
+   @ Main /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/20_aggregated_labels.jl:223
+ [3] top-level scope
+   @ /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/20_aggregated_labels.jl:315
+ [4] include(mod::Module, _path::String)
+   @ Base ./Base.jl:306
+ [5] exec_options(opts::Base.JLOptions)
+   @ Base ./client.jl:317
+ [6] _start()
+   @ Base ./client.jl:550
+in expression starting at /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts/20_aggregated_labels.jl:315

@@ -14,7 +14,7 @@ using Statistics
 #    used (mismatched residues dropped, inserted residues have no position).
 #    Lists below the identity filter are grouped when their entities are
 #    identical on every UniProt position they both cover; a group with at least
-#    one free list (bound lists optional) gives an `engineering_mutation`
+#    one free list (bound lists optional) gives an `mutation`
 #    entry carrying every variant of the construct; it reuses the entry of
 #    20_aggregated_labels.jl carrying exactly the same variants.
 # 2. Free state: disorder is called from secondary shifts Δδ(Cα) − Δδ(Cβ) and
@@ -47,16 +47,16 @@ using Statistics
 Default settings of `build_chemical_shift_labels`:
 - `min_identity`, `max_indels` (`-1`: no limit), `min_aligned`: BMRB entity /
   UniProt alignment required
-- `engineering`: lists below `min_identity` (other checks passed) make
-  `engineering_mutation` entries carrying every variant of their construct,
+- `group_mutations`: lists below `min_identity` (other checks passed) make
+  `mutation` entries carrying every variant of their construct,
   lists carrying exactly the same ones sharing an entry, when at least one of
   them is a free list (bound lists are optional; see
   `_protein_chemical_shift_tables`);
-  `engineering_min_binding_residues`: DisProt binding residues (label 2) the
+  `mutation_min_binding_residues`: DisProt binding residues (label 2) the
   construct must cover (`0`: no condition, free-only entries give disorder)
 - `binding_flank`: variants (substitutions, indels) of the entity on DisProt
   binding residues extended by this many residues on each side define an
-  `engineering_mutation` entry; mismatched residues elsewhere are not used
+  `mutation` entry; mismatched residues elsewhere are not used
 - `strict_numbering`: reject a list whose residue numbering does not match the
   entity sequence on 100 % of atoms
 - `trim_ends`: first and last residues of the construct not analysed (flexible ends)
@@ -93,7 +93,7 @@ const CHEMICAL_SHIFT_DEFAULT_SETTINGS = (
     strict_metadata = false, csp_k_sd = 1.5, csp_min = 0.05, min_class_n = 5,
     exclude_glycine_csp = false, use_lost_peaks = true, min_run_binding = 5,
     binding_run_mode = :separate, min_common_residues = 5, p_disorder_threshold = 0.5,
-    engineering = true, engineering_min_binding_residues = 0)
+    group_mutations = true, mutation_min_binding_residues = 0)
 
 # Criteria that can decide whether a free/bound comparison is accepted.
 const CHEMICAL_SHIFT_CRITERIA = (:pH, :temperature, :ionic, :buffer, :solvent, :window)
@@ -794,25 +794,25 @@ end
 """
     _protein_chemical_shift_tables(protein_disprot_id, protein_id, sequence,
         residue_labels, mapping_rows, entry_json, settings;
-        engineering_entries = (ids = Dict{String, String}(), n_max = 0))
+        mutation_entries = (ids = Dict{String, String}(), n_max = 0))
 
 Labels, shift-list log and free/bound comparisons of one protein (`sequence`:
 UniProt sequence). Every usable shift list goes to the entry given by its
 variants on the DisProt binding region ± flank (`canonical`, or an
-`engineering_mutation` `<protein_id>_engineering_<n>`); free and bound lists are only paired within
+`mutation` `<protein_id>_mutation_<n>`); free and bound lists are only paired within
 an entry, and each entry with a usable free list gets one labels row.
 `entry_json` returns the parsed BMRB entry for an entry ID.
 
-Engineering mutations below the identity filter
-(`settings.engineering`): lists below `settings.min_identity` that pass the
+Mutations below the identity filter
+(`settings.group_mutations`): lists below `settings.min_identity` that pass the
 other checks are grouped by the variants of their construct, lists carrying
 exactly the same ones sharing an entry. A group needs at least one free list
-(otherwise `engineering_no_free_state`; a free-only group gives the disorder
-labels) and at least `settings.engineering_min_binding_residues` covered
-DisProt binding residues (otherwise `engineering_no_binding_coverage`). It
-reuses the entry of `engineering_entries` (`ids`: `details => entry_id` of the
+(otherwise `mutation_no_free_state`; a free-only group gives the disorder
+labels) and at least `settings.mutation_min_binding_residues` covered
+DisProt binding residues (otherwise `mutation_no_binding_coverage`). It
+reuses the entry of `mutation_entries` (`ids`: `details => entry_id` of the
 entries of 20_aggregated_labels.jl) carrying exactly the same variants,
-otherwise it starts `<protein_id>_engineering_<n>` after `n_max`. Unused
+otherwise it starts `<protein_id>_mutation_<n>` after `n_max`. Unused
 low-identity lists
 keep `low_entity_identity` when no group could be formed.
 """
@@ -820,7 +820,7 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         protein_id::AbstractString, sequence::AbstractString,
         residue_labels::AbstractVector{<:Integer}, mapping_rows::AbstractDataFrame,
         entry_json::Function, settings;
-        engineering_entries = (ids = Dict{String, String}(), n_max = 0))
+        mutation_entries = (ids = Dict{String, String}(), n_max = 0))
     tables = _empty_chemical_shift_tables()
     log_list(row, entry_id, used, reason; n_residues = missing, method = missing,
         n_disordered = missing, n_binding = missing) = push!(tables.lists,
@@ -832,11 +832,11 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
 
     protected = _binding_region_mask(residue_labels; flank = settings.binding_flank)
     by_entry = Dict{Union{Missing, String}, Vector{NamedTuple}}()
-    candidates = NamedTuple[]       # low entity identity: engineering mutations
-    use_engineering = get(settings, :engineering, false)
+    candidates = NamedTuple[]       # low entity identity: mutations
+    use_mutations = get(settings, :group_mutations, false)
     for row in eachrow(mapping_rows)
         reason = _mapping_rejection_reason(row, settings)
-        if reason == "low_entity_identity" && use_engineering &&
+        if reason == "low_entity_identity" && use_mutations &&
            _mapping_rejection_reason(row, settings; check_identity = false) === nothing
             experiment, read_reason = _shift_list_experiment(row,
                 entry_json(string(row.bmrb_id)), sequence, settings;
@@ -864,16 +864,16 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
 
     # Entry of a set of variants: the one of 20_aggregated_labels.jl carrying
     # exactly the same ones, otherwise a new number.
-    known = copy(engineering_entries.ids)
-    n_used = Ref(engineering_entries.n_max)
-    function engineering_entry(details, observed)
+    known = copy(mutation_entries.ids)
+    n_used = Ref(mutation_entries.n_max)
+    function mutation_entry(details, observed)
         id = get(known, String(details), nothing)
         if id === nothing
             n_used[] += 1
-            id = _engineering_entry_id(protein_id, n_used[])
+            id = _mutation_entry_id(protein_id, n_used[])
             known[String(details)] = id
         end
-        (entry_id = id, state = ENTRY_STATE_ENGINEERING, details = String(details),
+        (entry_id = id, state = ENTRY_STATE_MUTATION, details = String(details),
             observed_positions = observed)
     end
     covered_positions(items) = _format_position_ranges(sort!(unique!(reduce(vcat,
@@ -885,7 +885,7 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         entry = ismissing(details) ?
                 (entry_id = String(protein_id), state = ENTRY_STATE_CANONICAL,
             details = missing, observed_positions = missing) :
-                engineering_entry(details, covered_positions(items))
+                mutation_entry(details, covered_positions(items))
         _entry_chemical_shift_tables!(tables,
             (String(protein_disprot_id), String(protein_id)), entry,
             _apply_substitutions(sequence, details), residue_labels, items,
@@ -893,7 +893,7 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
     end
     isempty(candidates) && return tables
 
-    # Lists below the identity filter: engineering mutations carrying every
+    # Lists below the identity filter: mutations carrying every
     # variant of their construct, lists carrying exactly the same ones sharing
     # an entry.
     by_variants = Dict{String, Vector{NamedTuple}}()
@@ -910,15 +910,15 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
         items = by_variants[details]
         states = Set(item.experiment.state for item in items)
         covered = sort!(unique!(reduce(vcat, (item.experiment.covered for item in items))))
-        reason = !("free" in states) ? "engineering_no_free_state" :
+        reason = !("free" in states) ? "mutation_no_free_state" :
                  !_covers_binding(covered, residue_labels;
-            min_residues = get(settings, :engineering_min_binding_residues, 0)) ?
-                 "engineering_no_binding_coverage" : nothing
+            min_residues = get(settings, :mutation_min_binding_residues, 0)) ?
+                 "mutation_no_binding_coverage" : nothing
         if reason !== nothing
             foreach(item -> log_list(item.row, missing, false, reason), items)
             continue
         end
-        entry = engineering_entry(details, _format_position_ranges(covered))
+        entry = mutation_entry(details, _format_position_ranges(covered))
         _entry_chemical_shift_tables!(tables,
             (String(protein_disprot_id), String(protein_id)), entry,
             _apply_substitutions(sequence, entry.details), residue_labels, items,
@@ -1062,8 +1062,8 @@ Build chemical-shift residue labels for the dataset proteins of `bmrb_mapping`
 `cache_dir` (downloaded when missing). Only the canonical rows of `dataset`
 (and of `bmrb_mapping`) are read: each shift list goes to the entry given by
 its variants on the DisProt binding region ± flank (`canonical` or
-`engineering_mutation`, see `_protein_chemical_shift_tables`). A BMRB
-construct below the identity filter reuses the `engineering_mutation` entry of
+`mutation`, see `_protein_chemical_shift_tables`). A BMRB
+construct below the identity filter reuses the `mutation` entry of
 `dataset` (20_aggregated_labels.jl) carrying exactly the same variants, and
 otherwise starts a new one numbered after those of the protein.
 
@@ -1109,9 +1109,9 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
         _entry_state(r) == ENTRY_STATE_CANONICAL || continue
         proteins[String(r.protein_id)] = r
     end
-    # Engineering mutations already found (PDB, 20_aggregated_labels.jl): a
+    # Mutations already found (PDB, 20_aggregated_labels.jl): a
     # BMRB construct carrying exactly the same variants reuses their entry.
-    registry = _engineering_registry(dataset)
+    registry = _mutation_registry(dataset)
     tables = _empty_chemical_shift_tables()
     failed = String[]
     entry_cache = Dict{String, Any}()
@@ -1137,7 +1137,7 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
                 protein_id, uppercase(string(row.sequence)),
                 _decode_residue_labels(string(row.residue_labels)), rows, entry_json,
                 settings;
-                engineering_entries = get(registry, protein_id,
+                mutation_entries = get(registry, protein_id,
                     (ids = Dict{String, String}(), n_max = 0)))
             for name in keys(tables)
                 append!(tables[name], protein[name])

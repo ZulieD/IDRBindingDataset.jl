@@ -18,7 +18,7 @@ using IDRBindingDataset:
                          _mutated_positions,
                          _variant_identity,
                          _variant_region,
-                         ENTRY_STATE_ENGINEERING,
+                         ENTRY_STATE_MUTATION,
                          VARIANT_REGIONS,
                          _parse_label_vector,
                          _parse_residue_ranges,
@@ -30,7 +30,7 @@ using IDRBindingDataset:
 const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
 const DERIVED = joinpath(REPO_ROOT, "data", "derived")
 # Dataset entries of 22_chemical_shift_labels.jl: every dataset protein
-# (canonical) plus the engineering mutations seen in PDB structures (script 20) or
+# (canonical) plus the mutations seen in PDB structures (script 20) or
 # BMRB entities (script 22), each with its sequence.
 const DEFAULT_DATASET_PATH = normpath(joinpath(
     REPO_ROOT, "data", "derived", "chemical_shift_labels", "dataset_entries.csv.gz"))
@@ -48,7 +48,7 @@ const DEFAULT_SOURCES_PATH = joinpath(DERIVED, "final_labels",
 # Plots are not versioned (data/scratch), one folder per source combination.
 const DEFAULT_OUTPUT_DIR = normpath(joinpath(
     REPO_ROOT, "data", "scratch", "plots", "final_labels"))
-# Engineering mutations whose labels differ from the canonical entry.
+# Mutations whose labels differ from the canonical entry.
 # A variant plot draws a dashed line per point mutation, up to this many.
 const MAX_VARIANT_LINES = 10
 const DEFAULT_VARIANT_OUTPUT_DIR = normpath(joinpath(
@@ -85,11 +85,11 @@ Proteins are chosen per source combination (`sources` column of
 final_labels_sources.csv.gz), those with the most disordered residues covered
 by at least two binding sources first. PNGs are written to
 <output_dir>/<combination>/<protein_disprot_id>_<entry_id>.png (entry_id = protein_id,
-<protein_id>_engineering_<n> for an engineering mutation), with
+<protein_id>_mutation_<n> for an mutation), with
 selected_proteins.csv.gz listing them.
 
 Variant differences (`--variant_output_dir`): one PNG per mutation or
-engineering mutation whose final labels (disorder or binding) differ from those of
+mutation whose final labels (disorder or binding) differ from those of
 its canonical entry, in <variant_output_dir>/<variant_region>/ (binding,
 disorder, order, complete); entries
 with exactly the same labels are not drawn. Each source has a canonical row and
@@ -149,7 +149,7 @@ The script activates and instantiates `scripts/Project.toml` internally.
         arg_type = String
         default = DEFAULT_OUTPUT_DIR
         "--variant_output_dir"
-        help = "Output directory of the engineering mutations whose labels differ from the canonical entry."
+        help = "Output directory of the mutations whose labels differ from the canonical entry."
         arg_type = String
         default = DEFAULT_VARIANT_OUTPUT_DIR
         "--no_variant_plots"
@@ -197,7 +197,7 @@ Per-residue vectors of one entry on the `[0, 1]` scale (`NaN` = not covered):
 `disprot_disorder`, `nmr_disorder` (`nothing` without chemical shifts),
 `final_disorder`, `binding` (`source => vector` for DisProt, UniProt, PDB, NMR,
 SLiM and Final; UniProt gives no vote on the variant residues of a mutation or
-engineering mutation) and `names` (track names with their counts).
+mutation) and `names` (track names with their counts).
 """
 function entry_vectors(protein_id::AbstractString, entry_id::AbstractString, details,
         residue_labels, rows)
@@ -245,7 +245,7 @@ function entry_vectors(protein_id::AbstractString, entry_id::AbstractString, det
         "NMR" =>
             nmr_row === nothing ? "Chemical shift (none)" :
             "Chemical shift ($(nmr_row.n_free_lists) free, $(nmr_row.n_pairs) pairs)",
-        "SLiM" => "SLiM (ELM)",
+        "SLiM" => "SLiM (ELM U MoMAP)",
         "Final" => "Final (Label_aggregate_all_binding)")
     (disprot_disorder = Float64.(in_idr),
         nmr_disorder = nmr_row === nothing ? nothing :
@@ -367,7 +367,7 @@ end
 """
     variant_differences(protein_id, entry, residue_labels, rows)
 
-Compare an engineering mutation with the canonical entry of its protein:
+Compare an mutation with the canonical entry of its protein:
 positions where the final disorder and binding labels differ, sources whose
 labels differ, and the variant positions. `nothing` without canonical entry.
 """
@@ -394,7 +394,7 @@ end
 """
     plot_variant(title, diff, n, output_path; flank = 10, identity = missing)
 
-Canonical entry vs engineering mutation on the residues that differ
+Canonical entry vs mutation on the residues that differ
 (± `flank`, point mutations included): for each source, a canonical row and
 an entry row; black crosses on the entry cells of a source whose value changed
 (covered on both sides; a segment covered on one side only, e.g. deleted, is
@@ -412,8 +412,8 @@ function plot_variant(title::AbstractString, diff, n::Integer,
     focus = vcat(diff.disorder, diff.binding, filter(p -> 1 <= p <= n, lines))
     positions = max(1, minimum(focus) - flank):min(n, maximum(focus) + flank)
     c, v = diff.canonical, diff.variant
-    entry_name = isempty(identity_text(identity)) ? "engineering" :
-                 "engineering ($(identity_text(identity)))"
+    entry_name = isempty(identity_text(identity)) ? "mutations" :
+                 "mutations ($(identity_text(identity)))"
     legend = isempty(lines) ? "x = value changed" :
              "x = value changed, dashed = point mutation"
 
@@ -464,7 +464,7 @@ end
 """
     plot_variant_differences(final_table, residue_labels, rows, output_dir)
 
-One PNG per engineering mutation whose final labels (disorder or
+One PNG per mutation whose final labels (disorder or
 binding) differ from those of its canonical entry, in
 `<output_dir>/<variant_region>/<protein_disprot_id>_<entry_id>.png` (`binding`,
 `disorder`, `order` or `complete`, `other` when the region is unknown);
@@ -487,7 +487,7 @@ function plot_variant_differences(final_table, residue_labels, rows,
     n_same = Ref(0)
     for row in eachrow(final_table)
         entry = _entry_columns(row)
-        entry.state == ENTRY_STATE_ENGINEERING || continue
+        entry.state == ENTRY_STATE_MUTATION || continue
         protein_id = String(row.protein_id)
         labels = get(residue_labels, entry.entry_id, nothing)
         labels === nothing && continue
@@ -526,7 +526,7 @@ function plot_variant_differences(final_table, residue_labels, rows,
                 isempty(diff.sources) ? missing : join(diff.sources, ";"),
                 _relpath_from_repo(png)))
     end
-    println("Engineering mutations: $(nrow(table)) with labels different from the canonical entry (PNG in $(output_dir), one folder per region), $(n_same[]) with exactly the same labels (not drawn).")
+    println("Mutations: $(nrow(table)) with labels different from the canonical entry (PNG in $(output_dir), one folder per region), $(n_same[]) with exactly the same labels (not drawn).")
     for region in sort(unique(table.variant_region))
         println("  ", rpad(region, 10), count(==(region), table.variant_region))
     end
@@ -546,13 +546,13 @@ function main()
     residue_labels = Dict(_entry_id(row) => _decode_residue_labels(
                               string(row.residue_labels))
     for row in eachrow(dataset))
-    # Engineering mutations: identity to the canonical sequence on their
+    # Mutations: identity to the canonical sequence on their
     # covered positions and region of their variants (recomputed for older
     # entries files).
     identities = Dict{String, Float64}()
     regions = Dict{String, String}()
     for row in eachrow(dataset)
-        _entry_state(row) == ENTRY_STATE_ENGINEERING || continue
+        _entry_state(row) == ENTRY_STATE_MUTATION || continue
         entry_id = _entry_id(row)
         region = "variant_region" in names(dataset) && !ismissing(row.variant_region) ?
                  String(row.variant_region) :
@@ -600,7 +600,7 @@ function main()
             title = ismissing(entry.details) ?
                     "$(row.protein_disprot_id) / $(protein_id)" :
                     "$(row.protein_disprot_id) / $(entry.entry_id) " *
-                    "$(get(regions, entry.entry_id, "engineering"))" *
+                    "$(get(regions, entry.entry_id, "mutations"))" *
                     "$(isempty(identity) ? "" : ", identity $(identity)"), $(entry.details)"
             plot_protein(title, tracks, png)
             push!(selected,

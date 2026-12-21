@@ -35,4 +35,4 @@ if [ ! -s "$INSTANCES" ]; then
 fi
 echo "ELM instances: $(wc -l < "$INSTANCES") lines in $INSTANCES"
 
-"$JULIA" scripts/23_slim_motifs.jl
+"$JULIA" scripts/23_slim_motifs.jl --momap_path data/raw/momap/momap_current_2026-12-11.complete.instances.tdt

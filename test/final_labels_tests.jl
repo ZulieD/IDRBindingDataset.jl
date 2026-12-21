@@ -112,24 +112,24 @@ end
 
     # Canonical P1 and its mutation entry T3G (same DisProt labels).
     entries = DataFrame(protein_id = ["P1", "P1"], protein_disprot_id = ["DP1", "DP1"],
-        entry_id = ["P1", "P1_engineering_1"],
-        state = ["canonical", "engineering_mutation"],
+        entry_id = ["P1", "P1_mutation_1"],
+        state = ["canonical", "mutation"],
         details = Union{Missing, String}[missing, "T3G"], sequence = ["MKTA", "MKGA"],
         residue_labels = ["0122", "0122"])
     uniprot = DataFrame(protein_id = ["P1"], residues_binding_in_uniprot = ["3"])
     # PDB labels per entry: no contact (canonical), contacts (mutation).
     aggregated = DataFrame(
-        protein_id = ["P1", "P1"], entry_id = ["P1", "P1_engineering_1"],
+        protein_id = ["P1", "P1"], entry_id = ["P1", "P1_mutation_1"],
         Label_PDB_binding = ["[NaN,NaN,0.0,0.0]", "[NaN,NaN,1.0,1.0]"])
     nmr = DataFrame(protein_id = String[], Label_chemical_shift_disorder = String[],
         Label_chemical_shift_binding = String[])
-    slim = DataFrame(protein_id = ["P1", "P1"], entry_id = ["P1", "P1_engineering_1"],
+    slim = DataFrame(protein_id = ["P1", "P1"], entry_id = ["P1", "P1_mutation_1"],
         Label_SLiM = fill("[NaN,0.0,0.0,0.0]", 2))
 
     result = build_final_labels_table(entries, uniprot, aggregated, nmr, slim)
     table = result.table
-    @test table.entry_id == ["P1", "P1_engineering_1"]
-    @test table.state == ["canonical", "engineering_mutation"]
+    @test table.entry_id == ["P1", "P1_mutation_1"]
+    @test table.state == ["canonical", "mutation"]
     # Canonical, residue 3: DisProt 1, UniProt 1, PDB 0, SLiM 0 -> 2/4; residue 4:
     # DisProt 1, PDB 0, SLiM 0 -> 1/3.
     @test isequal(_parse_label_vector(table.Label_aggregate_all_binding[1]),
@@ -140,4 +140,35 @@ end
         [NaN, 0.0, 0.667, 0.667])
     # The only UniProt site is mutated: UniProt does not cover the mutation entry.
     @test result.sources.sources == ["disprot;uniprot;pdb", "disprot;pdb"]
+end
+
+@testitem "Single SLiM weight in the binding label" begin
+    using Test
+    using IDRBindingDataset: _final_residue_labels, SLIM_SINGLE_WEIGHT
+
+    @test SLIM_SINGLE_WEIGHT == 1 / 5
+    # One disordered residue (DisProt label 1, so a binding vote of 0) with a
+    # SLiM instance on it and no other source: SLiM is half of the label.
+    slim = [1.0]
+    equal = _final_residue_labels([1], [nothing, nothing, nothing, slim])
+    @test equal.binding ≈ [0.5]
+    @test equal.n_sources == [2]
+    # With a single weight of 1/5, SLiM keeps that weight and DisProt the rest.
+    fixed = _final_residue_labels([1], [nothing, nothing, nothing, slim];
+        slim_weight = SLIM_SINGLE_WEIGHT)
+    @test fixed.binding ≈ [0.2]
+    @test fixed.n_sources == [2]
+    # With PDB (binding) on top: 1/5 for SLiM, 4/5 for the mean of DisProt (0)
+    # and PDB (1).
+    with_pdb = _final_residue_labels([1], [nothing, [1.0], nothing, slim];
+        slim_weight = SLIM_SINGLE_WEIGHT)
+    @test with_pdb.binding ≈ [0.2 * 1 + 0.8 * 0.5]
+    @test with_pdb.n_sources == [3]
+    # Where SLiM does not vote, the label does not change.
+    without = [NaN]
+    @test _final_residue_labels([1], [nothing, [1.0], nothing, without];
+        slim_weight = SLIM_SINGLE_WEIGHT).binding ≈
+          _final_residue_labels([1], [nothing, [1.0], nothing, without]).binding
+    @test_throws ArgumentError _final_residue_labels([1],
+        [nothing, nothing, nothing, slim]; slim_weight = 1.5)
 end

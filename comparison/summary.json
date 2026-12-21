@@ -1,0 +1,22 @@
+{
+  "usable_instances": 11905,
+  "consensus_matched": 11638,
+  "boundaries_shifted": 934,
+  "boundaries_exact": 79,
+  "momap_instances": 14218,
+  "elm_methods_distinct": 144,
+  "residues_intersection": 25595,
+  "boundaries_within_tol": 2805,
+  "positions_joker": 34118,
+  "elm_instances": 4047,
+  "elm_unmatched": 229,
+  "residues_elm": 28528,
+  "positions_determinant": 37274,
+  "x_instances": 506,
+  "momap_citing_elm": 4108,
+  "usable_citing_elm": 3921,
+  "positions_total": 79424,
+  "residues_momap": 104021,
+  "residues_union": 106954,
+  "consensus_failed": 2580
+}
