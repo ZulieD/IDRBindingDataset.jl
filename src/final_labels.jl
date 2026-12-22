@@ -5,7 +5,7 @@ using DataFrames
 #
 # Disorder, per residue: d = mean of the disorder votes of
 #   - DisProt: 1 if labelled disordered or binding (1/2), else 0,
-#   - chemical shift: `Label_chemical_shift_disorder` of script 22 (fraction of
+#   - chemical shift: `Label_chemical_shift_disorder` of script 23 (fraction of
 #     free lists calling the residue disordered), when evaluable.
 #   e.g. disordered in DisProt but ordered by NMR: d = 0.5.
 # Binding, on residues with d > 0: b = x / n over the sources covering the
@@ -14,11 +14,11 @@ using DataFrames
 #   - UniProt (added value): votes only on residues inside one of its binding
 #     sites (script 18), x += 1 and n += 1 there; elsewhere it gives no
 #     information and is not counted in n,
-#   - PDB: `Label_PDB_binding` of script 20 (fraction of used PDB entries where
+#   - PDB: `Label_PDB_binding` of script 21 (fraction of used PDB entries where
 #     the residue contacts a heteromeric partner; DisProt binding residues),
-#   - chemical shift: `Label_chemical_shift_binding` of script 22 (fraction of
+#   - chemical shift: `Label_chemical_shift_binding` of script 23 (fraction of
 #     free/bound pairs calling the residue binding; NMR disordered residues),
-#   - SLiM: `Label_SLiM` of script 23 (1 inside a true-positive ELM instance,
+#   - SLiM: `Label_SLiM` of script 24 (1 inside a true-positive ELM instance,
 #     0 on the other DisProt disordered residues).
 # Disorder and binding are aggregated and kept apart, two labels in [0, 1]
 # (no combined [0, 2] label): a source calling a residue ordered (NMR) lowers
@@ -26,7 +26,7 @@ using DataFrames
 # give binding only). Residues ordered for every disorder source (d = 0) get no
 # binding value.
 # One row per dataset entry (canonical protein or mutation of
-# 20_aggregated_labels.jl / 22_chemical_shift_labels.jl): PDB, chemical-shift
+# 21_aggregated_labels.jl / 23_chemical_shift_labels.jl): PDB, chemical-shift
 # and SLiM vectors are read for
 # the entry (`entry_id`); UniProt sites (annotated on the UniProt sequence) give
 # no vote on the variant residues of an mutation.
@@ -45,7 +45,7 @@ const FINAL_LABEL_SOURCES = ("disprot", "uniprot", "pdb", "chemical_shift", "sli
 
 Weight of the SLiM vote in the binding label when a single weight is asked for
 (`slim_weight` of `build_final_labels_table`, `--slim_weight` of
-24_final_labels.jl): one fifth, the share SLiM would have if the five sources
+25_final_labels.jl): one fifth, the share SLiM would have if the five sources
 of `FINAL_LABEL_SOURCES` covered the residue.
 """
 const SLIM_SINGLE_WEIGHT = 1 / 5
@@ -163,9 +163,9 @@ end
         chemical_shift_labels, slim_labels; slim_weight = nothing)
 
 Combine DisProt labels, UniProt binding sites (script 18), PDB contacts
-(`Label_PDB_binding` of script 20), chemical shifts
+(`Label_PDB_binding` of script 21), chemical shifts
 (`Label_chemical_shift_disorder` and `Label_chemical_shift_binding` of script
-22) and SLiMs (`Label_SLiM` of script 23) into final residue labels, one row
+22) and SLiMs (`Label_SLiM` of script 24) into final residue labels, one row
 per dataset entry (`dataset` from `build_dataset_entries`: canonical proteins
 and mutation entries; PDB, chemical-shift and SLiM vectors are matched on
 `entry_id`, UniProt binding sites on `protein_id` and not used on mutated

@@ -111,6 +111,20 @@ export SLIM_DEFAULT_ELM_TYPES
 export SLIM_SINGLE_WEIGHT
 export SLIM_DEFAULT_INSTANCE_LOGIC
 export build_slim_labels_table
+export structure_quality_decision
+export structure_quality_metric
+export structure_quality_reference
+export structure_quality_verdict
+export structure_quality_lookup
+export structure_order_median_z
+export bfactor_entries
+export read_validation_qscores
+export STRUCTURE_QUALITY_MAX_RESOLUTION
+export STRUCTURE_QUALITY_MIN_ORDER_RESIDUES
+export STRUCTURE_QUALITY_CENTRAL_LOW
+export STRUCTURE_QUALITY_CENTRAL_HIGH
+export STRUCTURE_QUALITY_METRICS
+export QSCORE_DEFAULT_ATTRIBUTE
 export read_momap_instances
 export momap_experimental_instances
 export merge_momap_instances
@@ -146,6 +160,7 @@ include("sifts_residue_mapping.jl")
 include("pdb_missing_residues.jl")
 include("uniprot_binding_sites.jl")
 include("pdb_contacts.jl")
+include("structure_quality.jl")
 include("dataset_entries.jl")
 include("aggregated_labels.jl")
 include("bmrb_mapping.jl")

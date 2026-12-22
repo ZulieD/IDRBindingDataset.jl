@@ -410,7 +410,7 @@ end
     @test without.labels.entry_id == ["PSYN1"]
     @test count(==("low_entity_identity"), without.lists.reason) == 4
 
-    # A PDB entry (script 20) carrying exactly the same variants is reused:
+    # A PDB entry (script 21) carrying exactly the same variants is reused:
     # same entry identifier, covered positions of both sources.
     pdb = DataFrame(protein_id = ["PSYN1"], entry_id = ["PSYN1_mutation_1"],
         state = ["mutation"], details = [details],

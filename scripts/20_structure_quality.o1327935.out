@@ -1,0 +1,143 @@
+julia version 1.12.7
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+Structures of the contacts table (status ok): 9696 (599 proteins); reviewed at >= 3.0 Å: 3982 (3089 cryo-EM, 893 others)
+Measuring 9371 structures (all; 1 threads; missing files downloaded to data/scratch/structure_quality_files)...
+  100/9371 structures
+  200/9371 structures
+  300/9371 structures
+  400/9371 structures
+  500/9371 structures
+  600/9371 structures
+  700/9371 structures
+  800/9371 structures
+  900/9371 structures
+  1000/9371 structures
+  1100/9371 structures
+  1200/9371 structures
+  1300/9371 structures
+  1400/9371 structures
+  1500/9371 structures
+  1600/9371 structures
+  1700/9371 structures
+  1800/9371 structures
+  1900/9371 structures
+  2000/9371 structures
+  2100/9371 structures
+  2200/9371 structures
+  2300/9371 structures
+  2400/9371 structures
+  2500/9371 structures
+  2600/9371 structures
+  2700/9371 structures
+  2800/9371 structures
+  2900/9371 structures
+  3000/9371 structures
+  3100/9371 structures
+  3200/9371 structures
+  3300/9371 structures
+  3400/9371 structures
+  3500/9371 structures
+  3600/9371 structures
+  3700/9371 structures
+  3800/9371 structures
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz. Retrying with exponential backoff...
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz. Retrying with exponential backoff...
+8SOR validation report download failed: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz
+  3900/9371 structures
+  4000/9371 structures
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/o4/7o4l/7o4l_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/o4/7o4l/7o4l_validation.xml.gz. Retrying with exponential backoff...
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/o4/7o4l/7o4l_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/o4/7o4l/7o4l_validation.xml.gz. Retrying with exponential backoff...
+7O4L validation report download failed: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/o4/7o4l/7o4l_validation.xml.gz
+  4100/9371 structures
+  4200/9371 structures
+  4300/9371 structures
+  4400/9371 structures
+  4500/9371 structures
+  4600/9371 structures
+  4700/9371 structures
+  4800/9371 structures
+  4900/9371 structures
+  5000/9371 structures
+  5100/9371 structures
+  5200/9371 structures
+  5300/9371 structures
+  5400/9371 structures
+  5500/9371 structures
+  5600/9371 structures
+  5700/9371 structures
+  5800/9371 structures
+  5900/9371 structures
+  6000/9371 structures
+  6100/9371 structures
+  6200/9371 structures
+  6300/9371 structures
+  6400/9371 structures
+  6500/9371 structures
+  6600/9371 structures
+  6700/9371 structures
+  6800/9371 structures
+  6900/9371 structures
+  7000/9371 structures
+  7100/9371 structures
+  7200/9371 structures
+  7300/9371 structures
+  7400/9371 structures
+  7500/9371 structures
+  7600/9371 structures
+  7700/9371 structures
+  7800/9371 structures
+  7900/9371 structures
+  8000/9371 structures
+  8100/9371 structures
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/ju/5juy/5juy_validation.xml.gz: RequestError: HTTP/2 504 while requesting https://files.rcsb.org/pub/pdb/validation_reports/ju/5juy/5juy_validation.xml.gz. Retrying with exponential backoff...
+  8200/9371 structures
+  8300/9371 structures
+  8400/9371 structures
+  8500/9371 structures
+  8600/9371 structures
+  8700/9371 structures
+  8800/9371 structures
+  8900/9371 structures
+  9000/9371 structures
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/uk/8ukb/8ukb_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/uk/8ukb/8ukb_validation.xml.gz. Retrying with exponential backoff...
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/uk/8ukb/8ukb_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/uk/8ukb/8ukb_validation.xml.gz. Retrying with exponential backoff...
+8UKB validation report download failed: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/uk/8ukb/8ukb_validation.xml.gz
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/az/9azc/9azc_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/az/9azc/9azc_validation.xml.gz. Retrying with exponential backoff...
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/az/9azc/9azc_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/az/9azc/9azc_validation.xml.gz. Retrying with exponential backoff...
+9AZC validation report download failed: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/az/9azc/9azc_validation.xml.gz
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/az/9azm/9azm_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/az/9azm/9azm_validation.xml.gz. Retrying with exponential backoff...
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/az/9azm/9azm_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/az/9azm/9azm_validation.xml.gz. Retrying with exponential backoff...
+9AZM validation report download failed: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/az/9azm/9azm_validation.xml.gz
+  9100/9371 structures
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz. Retrying with exponential backoff...
+Download failed for https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz. Retrying with exponential backoff...
+8SOR validation report download failed: RequestError: HTTP/2 404 while requesting https://files.rcsb.org/pub/pdb/validation_reports/so/8sor/8sor_validation.xml.gz
+  9200/9371 structures
+  9300/9371 structures
+
+Reference intervals (validated structures):
+2×5 DataFrame
+ Row │ metric   n_reference  median     low        high
+     │ String   Int64        Float64    Float64    Float64
+─────┼──────────────────────────────────────────────────────
+   1 │ bfactor         2794  -0.286689  -0.923574  1.64883
+   2 │ qscore           671   0.184309  -1.5468    0.982098
+
+Verdict of the reviewed structures:
+11×4 DataFrame
+ Row │ metric   verdict        reason                     structures
+     │ String   String         String                     Int64
+─────┼───────────────────────────────────────────────────────────────
+   1 │ bfactor  accepted       bfactor_inside_central_90         585
+   2 │ bfactor  discarded      bfactor_above_p95                  22
+   3 │ bfactor  not_evaluable  no_order_residues                 272
+   4 │ bfactor  not_evaluable  no_reference                        9
+   5 │ bfactor  not_evaluable  read                                5
+   6 │ qscore   accepted       qscore_inside_central_90         2429
+   7 │ qscore   discarded      qscore_below_p5                    62
+   8 │ qscore   not_evaluable  no_order_residues                 572
+   9 │ qscore   not_evaluable  no_qscore                           5
+  10 │ qscore   not_evaluable  no_validation_report                4
+  11 │ qscore   not_evaluable  read                               17
+
+Structure quality written to data/derived/structure_quality/structure_quality.csv.gz (reviewed=3982, discarded=84, not evaluable=884, proteins losing every structure=2).

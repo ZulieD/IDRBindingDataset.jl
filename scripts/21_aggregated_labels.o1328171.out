@@ -1,0 +1,18 @@
+julia version 1.12.7
+GKS: cannot open display - headless operation mode active
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+Structure quality read from data/derived/structure_quality/structure_quality.csv.gz: 9696 PDB entries (84 discarded, 884 not evaluable)
+PDB pairs per reason:
+  ambiguous_mutation                3
+  duplicate                         5078
+  low_quality_bfactor               22
+  low_quality_qscore                62
+  mutation_no_binding_coverage      247
+  quality_not_evaluable             884
+  status:no_heteromeric_partner     10118
+  status:no_mapped_residue          22
+  status:no_sifts                   952
+  status:no_target_chain            1
+  used                              3400
+Aggregated labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/aggregated_labels/aggregated_labels.csv.gz (entries=913: canonical=559, mutations=354; PDB pairs used=3400/20789).
+Dataset entries written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/derived/aggregated_labels/dataset_entries.csv.gz (entries=3553, mutations=354).

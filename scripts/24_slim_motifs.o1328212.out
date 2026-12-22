@@ -1,0 +1,11 @@
+julia version 1.12.7
+ELM instances: 4283 lines in data/scratch/elm/instances.tsv
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+MoMaP instances kept: 9811 of 14218 (not true positive: 246; not certain: 256; no UniProt accession (synthetic constructs): 1811; unusable positions: 0; PDB as only source: 2094)
+ELM instances kept: 2774 of 4277 (InstanceLogic true positive; types DEG, DOC, LIG)
+MoMaP instances matching an ELM instance (± 5 residues, ELM boundaries kept): 2715; added as MoMaP classes: 7077 (0 without a consensus regex); ELM instances kept: 11834
+Merged instances on a dataset protein: 2118 (MoMaP without an ELM counterpart: 1541; they are kept for an entry only when they lie entirely in a DisProt disordered region)
+Instances lost by mutations (motif broken): 37
+SLiM labels written to /stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/data/scratch/elm/slim_labels/slim_labels.csv.gz (entries=3703).
+  entries with an ELM instance in a disordered region: 777
+  annotated instances: 2114, SLiM residues: 14870

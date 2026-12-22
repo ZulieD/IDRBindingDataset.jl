@@ -1,0 +1,7 @@
+julia version 1.12.7
+  Activating project at `/stockage/EQUIPES/AMIG/MEMBERS/julie.daniel/IDRBindingDataset.jl/scripts`
+Dataset proteins: 3199; final label entries: 3703 (3199 canonical)
+Joined labels written to data/dataset/dataset_final_labels.csv.gz (entries=3703, proteins=3199)
+Residue-level table written to data/dataset/dataset_final_labels_residues.csv.gz (rows=2241149)
+Documentation written to data/dataset/FINAL_LABELS.md and data/dataset/FINAL_LABELS_PIPELINE.md
+DisProt binding residues: 164921; aggregated binding residues: 171383 (new: 6462, DisProt binding left empty: 0)

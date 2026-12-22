@@ -4,7 +4,7 @@ using Statistics
 # ---------------------------------------------------------------------------
 # Residue labels from BMRB chemical shifts (free and bound states).
 #
-# Input: `disprot_bmrb_mapping.csv.gz` (script 21) and the cached BMRB entries.
+# Input: `disprot_bmrb_mapping.csv.gz` (script 22) and the cached BMRB entries.
 # 1. Every shift list of the protein entity is renumbered on the UniProt
 #    sequence (entity alignment, numbering and residue-type checks). Variants
 #    of the entity on the DisProt binding region ± flank (substitutions,
@@ -16,7 +16,7 @@ using Statistics
 #    identical on every UniProt position they both cover; a group with at least
 #    one free list (bound lists optional) gives an `mutation`
 #    entry carrying every variant of the construct; it reuses the entry of
-#    20_aggregated_labels.jl carrying exactly the same variants.
+#    21_aggregated_labels.jl carrying exactly the same variants.
 # 2. Free state: disorder is called from secondary shifts Δδ(Cα) − Δδ(Cβ) and
 #    the amide 1H window (residues of IDRs have random-coil shifts).
 # 3. Bound state: each bound list is compared with the most similar comparable
@@ -811,7 +811,7 @@ exactly the same ones sharing an entry. A group needs at least one free list
 labels) and at least `settings.mutation_min_binding_residues` covered
 DisProt binding residues (otherwise `mutation_no_binding_coverage`). It
 reuses the entry of `mutation_entries` (`ids`: `details => entry_id` of the
-entries of 20_aggregated_labels.jl) carrying exactly the same variants,
+entries of 21_aggregated_labels.jl) carrying exactly the same variants,
 otherwise it starts `<protein_id>_mutation_<n>` after `n_max`. Unused
 low-identity lists
 keep `low_entity_identity` when no group could be formed.
@@ -862,7 +862,7 @@ function _protein_chemical_shift_tables(protein_disprot_id::AbstractString,
             (row = row, experiment = experiment))
     end
 
-    # Entry of a set of variants: the one of 20_aggregated_labels.jl carrying
+    # Entry of a set of variants: the one of 21_aggregated_labels.jl carrying
     # exactly the same ones, otherwise a new number.
     known = copy(mutation_entries.ids)
     n_used = Ref(mutation_entries.n_max)
@@ -1064,7 +1064,7 @@ Build chemical-shift residue labels for the dataset proteins of `bmrb_mapping`
 its variants on the DisProt binding region ± flank (`canonical` or
 `mutation`, see `_protein_chemical_shift_tables`). A BMRB
 construct below the identity filter reuses the `mutation` entry of
-`dataset` (20_aggregated_labels.jl) carrying exactly the same variants, and
+`dataset` (21_aggregated_labels.jl) carrying exactly the same variants, and
 otherwise starts a new one numbered after those of the protein.
 
 Returns `(labels, lists, comparisons, failed_proteins)`:
@@ -1109,7 +1109,7 @@ function build_chemical_shift_labels(dataset::AbstractDataFrame,
         _entry_state(r) == ENTRY_STATE_CANONICAL || continue
         proteins[String(r.protein_id)] = r
     end
-    # Mutations already found (PDB, 20_aggregated_labels.jl): a
+    # Mutations already found (PDB, 21_aggregated_labels.jl): a
     # BMRB construct carrying exactly the same variants reuses their entry.
     registry = _mutation_registry(dataset)
     tables = _empty_chemical_shift_tables()

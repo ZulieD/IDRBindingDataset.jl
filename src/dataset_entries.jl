@@ -3,13 +3,13 @@ using DataFrames
 # ---------------------------------------------------------------------------
 # Dataset entries: the canonical protein and its mutation entries.
 #
-# 20_aggregated_labels.jl groups the PDB entries of a protein by the mutations
+# 21_aggregated_labels.jl groups the PDB entries of a protein by the mutations
 # they carry on the DisProt binding region ± `BINDING_REGION_FLANK` residues:
 # PDB entries without such mutation give the `canonical` entry (UniProt
 # sequence), each distinct set of variants a `mutation` entry
 # (`<protein_id>_mutation_<n>`) whose sequence carries them (`details`,
 # e.g. `L27P;A30G`).
-# 22_chemical_shift_labels.jl does the same with the BMRB entities (variants on
+# 23_chemical_shift_labels.jl does the same with the BMRB entities (variants on
 # the binding region ± flank, indels included, e.g. `L40del`, `40_41insGG`)
 # and adds the entries found only by NMR.
 # Structures and BMRB entities below the identity filter (< 95 % identical to
@@ -323,7 +323,7 @@ end
 
 `protein_id => (ids, n_max)` of the mutations of an entries table:
 `ids` maps the normalized `details` of each entry to its `entry_id` (to reuse
-the entry of 20_aggregated_labels.jl when a BMRB entity carries exactly the
+the entry of 21_aggregated_labels.jl when a BMRB entity carries exactly the
 same variants) and `n_max` is the highest number already used.
 """
 function _mutation_registry(entries::AbstractDataFrame)
@@ -346,7 +346,7 @@ end
 """
     build_dataset_entries(dataset, tables...)
 
-Dataset entries for the scripts after 20_aggregated_labels.jl. Starts from
+Dataset entries for the scripts after 21_aggregated_labels.jl. Starts from
 `dataset`: the final dataset (every protein becomes a `canonical` entry,
 `entry_id = protein_id`) or an entries table (kept as is). Adds one
 `mutation` entry for each such row of `tables` (with `protein_id`,

@@ -17,7 +17,7 @@ using DataFrames
 # Only the ELM classes of the selected types are used (default: LIG ligand,
 # DOC docking, DEG degron). There is no disorder information in this source.
 # Instances are searched on the sequence of each entry: mutations
-# mutations (20_aggregated_labels.jl, 22_chemical_shift_labels.jl) keep an
+# mutations (21_aggregated_labels.jl, 23_chemical_shift_labels.jl) keep an
 # instance of their protein when none of their variants touches it (same local
 # sequence); an instance touched by a variant is kept only if the regex of its
 # ELM class still matches the entry sequence over the instance (a variant may
@@ -56,7 +56,7 @@ const SLIM_DEFAULT_INSTANCE_LOGIC = ("true positive",)
 
 # ---------------------------------------------------------------------------
 # MoMaP motif instances (http://www.momap.net.cn), merged with the ELM
-# instances before the labels are built (23_slim_motifs.jl).
+# instances before the labels are built (24_slim_motifs.jl).
 #
 # MoMaP has no "experimental / predicted" field: every instance is curated
 # from the literature (PMIDs), PDB structures, ELM or IntAct (`sources`). The
@@ -336,6 +336,20 @@ function build_slim_labels_table(dataset::AbstractDataFrame,
     for row in eachrow(instances)
         push!(get!(instances_by_protein, row.protein_id, Tuple{String, Int, Int}[]),
             (row.ELMIdentifier, row.start, row[:end]))
+    end
+    # How many of the merged instances are on a dataset protein: a MoMaP
+    # instance of another protein never reaches the labels, which tells apart
+    # "MoMaP annotates nothing here" from "MoMaP was not merged at all".
+    if momap_instances !== nothing
+        dataset_proteins = Set(String(row.protein_id) for row in eachrow(dataset))
+        on_dataset = [motif
+                      for (protein_id, motifs) in instances_by_protein
+                      if protein_id in dataset_proteins
+                      for motif in motifs]
+        n_momap = count(motif -> startswith(motif[1], MOMAP_CLASS_PREFIX), on_dataset)
+        logger("Merged instances on a dataset protein: $(length(on_dataset)) " *
+               "(MoMaP without an ELM counterpart: $(n_momap); they are kept for " *
+               "an entry only when they lie entirely in a DisProt disordered region)")
     end
 
     regexes = isempty(momap_regexes) ? nothing : copy(momap_regexes)

@@ -8,18 +8,23 @@
 #SBATCH --output=check_csv_created.jl.o%j.out
 =#
 import Pkg; Pkg.activate("scripts"); Pkg.instantiate()
+
 # Check the CSVs created by the pipeline: print example rows of every table
 # (DisProt, PDB mapping, UniProt, PDB contacts, aggregated labels, dataset
 # entries, BMRB mapping, chemical shift labels, SLiMs, final labels), count rows
 # per category (quality_category, status, reason, state, used), count missing
-# values, summarise free / bound NMR shift lists (kept, compared, rejected and
-# why), the canonical / mutation entries (proteins with variants,
+# values, summarise the structure quality review (B-factors of the
+# low-resolution X-ray structures, Q-scores of the low-resolution cryo-EM ones:
+# verdict per measure, reference intervals, distance of the discarded
+# structures to the tested bound, proteins losing every structure and the PDB
+# entries dropped for that reason), the free / bound NMR shift lists (kept,
+# compared, rejected and why), the canonical / mutation entries (proteins with variants,
 # entries per protein, variants, region of the variants, origin PDB / NMR,
 # residue-level comparison of a few variants with their canonical entry) and
 # the mutations below the identity filter (constructs carrying
 # exactly the same variants: variants, covered positions, identity to the
 # canonical sequence, origin PDB / NMR, filtered candidates and why,
-# examples), the SLiM instances lost by the variant
+# examples), the origin of the SLiM instances (ELM / MoMaP) and those lost by the variant
 # entries (motif broken on their sequence), and checks that every Label_*
 # column is a separate disorder or binding label in [0, 1].
 #
@@ -52,12 +57,12 @@ const CSV_FILES = [
     "PDB contacts" => "data/derived/pdb_contacts/pdb_contacts.csv.gz",
     "Aggregated labels" => "data/derived/aggregated_labels/aggregated_labels.csv.gz",
     "Aggregated labels PDB log" => "data/derived/aggregated_labels/aggregated_labels_pdb_log.csv.gz",
-    "Dataset entries (PDB mutations, script 20)" => "data/derived/aggregated_labels/dataset_entries.csv.gz",
+    "Dataset entries (PDB mutations, script 21)" => "data/derived/aggregated_labels/dataset_entries.csv.gz",
     "DisProt -> BMRB mapping" => "data/derived/disprot_bmrb_mapping/disprot_bmrb_mapping.csv.gz",
     "Chemical shift labels" => "data/derived/chemical_shift_labels/chemical_shift_labels.csv.gz",
     "Chemical shift lists" => "data/derived/chemical_shift_labels/chemical_shift_lists.csv.gz",
     "Chemical shift free/bound comparisons" => "data/derived/chemical_shift_labels/chemical_shift_comparisons.csv.gz",
-    "Dataset entries (PDB + NMR mutations, script 22)" => "data/derived/chemical_shift_labels/dataset_entries.csv.gz",
+    "Dataset entries (PDB + NMR mutations, script 23)" => "data/derived/chemical_shift_labels/dataset_entries.csv.gz",
     "SLiM labels (ELM)" => "data/scratch/elm/slim_labels/slim_labels.csv.gz",
     "Final labels" => "data/derived/final_labels/final_labels.csv.gz",
     "Final label sources" => "data/derived/final_labels/final_labels_sources.csv.gz"
@@ -67,13 +72,15 @@ const BMRB_MAPPING_PATH = "data/derived/disprot_bmrb_mapping/disprot_bmrb_mappin
 const CS_LISTS_PATH = "data/derived/chemical_shift_labels/chemical_shift_lists.csv.gz"
 const CS_COMPARISONS_PATH = "data/derived/chemical_shift_labels/chemical_shift_comparisons.csv.gz"
 const CS_LABELS_PATH = "data/derived/chemical_shift_labels/chemical_shift_labels.csv.gz"
+const STRUCTURE_QUALITY_PATH = "data/derived/structure_quality/structure_quality.csv.gz"
+const QUALITY_REFERENCE_PATH = "data/derived/structure_quality/reference_intervals.csv.gz"
 const AGGREGATED_PATH = "data/derived/aggregated_labels/aggregated_labels.csv.gz"
 const PDB_LOG_PATH = "data/derived/aggregated_labels/aggregated_labels_pdb_log.csv.gz"
 const SLIM_PATH = "data/scratch/elm/slim_labels/slim_labels.csv.gz"
 const FINAL_PATH = "data/derived/final_labels/final_labels.csv.gz"
 const FINAL_SOURCES_PATH = "data/derived/final_labels/final_labels_sources.csv.gz"
-# Dataset entries: the file of script 22 (PDB + NMR mutations) when
-# it exists, otherwise the one of script 20 (PDB mutations only).
+# Dataset entries: the file of script 23 (PDB + NMR mutations) when
+# it exists, otherwise the one of script 21 (PDB mutations only).
 const ENTRIES_PATHS = ["data/derived/chemical_shift_labels/dataset_entries.csv.gz",
     "data/derived/aggregated_labels/dataset_entries.csv.gz"]
 # Criteria that can reject a comparison; field and spectrometer are information only.
@@ -119,6 +126,111 @@ function print_counts(pairs, total)
     for (label, n) in pairs
         println("  ", rpad(label, 46), lpad(n, 8),
             total > 0 ? "  ($(round(100 * n / total; digits = 1)) %)" : "")
+    end
+end
+
+"""
+Structures reviewed by 20_structure_quality.jl (B-factors of the low-resolution
+X-ray structures, Q-scores of the low-resolution cryo-EM ones) and what the
+review filters out: verdict per measure, distance of the discarded structures
+to the tested bound, proteins that lose every structure, and the PDB entries
+21_aggregated_labels.jl dropped for that reason.
+"""
+function show_structure_quality_summary()
+    println("\n", "="^80, "\nStructure quality (B-factors and Q-scores)\n", "="^80)
+    quality = read_text_csv(STRUCTURE_QUALITY_PATH)
+    if quality === nothing
+        println("No $(STRUCTURE_QUALITY_PATH): run 20_structure_quality.jl.")
+        return
+    end
+    number(x) = (ismissing(x) || isempty(strip(string(x)))) ? NaN :
+                something(tryparse(Float64, string(x)), NaN)
+    digits3(x) = isnan(x) ? "NA" : string(round(x; digits = 3))
+
+    println("Structures: ", nrow(quality), " (",
+        length(unique(quality.protein_id)), " proteins)")
+    println("\nQuality decision:")
+    print_counts([decision => count(==(decision), quality.decision)
+                  for decision in sort(unique(quality.decision))], nrow(quality))
+
+    reference = read_text_csv(QUALITY_REFERENCE_PATH)
+    if reference !== nothing
+        println("\nReference intervals (central 90 % of the validated structures of",
+            " the same method):")
+        for row in eachrow(reference)
+            println("  ", rpad(row.metric, 10), "n = ", lpad(row.n_reference, 6),
+                "  median ", rpad(digits3(number(row.median)), 8),
+                "  [p5 ", digits3(number(row.low)), ", p95 ",
+                digits3(number(row.high)), "]  ",
+                row.metric == "bfactor" ? "p95 tested (above = discarded)" :
+                "p5 tested (below = discarded)")
+        end
+    end
+
+    reviewed = quality[endswith.(quality.decision, "_review"), :]
+    println("\nReviewed structures (at or above the resolution threshold): ",
+        nrow(reviewed), " / ", nrow(quality))
+    for metric in sort(unique(reviewed.metric))
+        rows = reviewed[reviewed.metric .== metric, :]
+        println("\n  ", metric, " (", nrow(rows), " structures, ",
+            length(unique(rows.protein_id)), " proteins):")
+        print_counts([verdict => count(==(verdict), rows.verdict)
+                      for verdict in ("accepted", "discarded", "not_evaluable")],
+            nrow(rows))
+        println("  reason:")
+        print_counts([reason => count(==(reason), rows.reason)
+                      for reason in sort(unique(rows.reason))], nrow(rows))
+        # Distance of the discarded structures to the bound they failed.
+        discarded = rows[rows.verdict .== "discarded", :]
+        bound = reference === nothing ? nothing :
+                reference[reference.metric .== metric, :]
+        if nrow(discarded) > 0 && bound !== nothing && nrow(bound) == 1
+            limit = number(metric == "bfactor" ? bound.high[1] : bound.low[1])
+            gaps = sort(filter(!isnan,
+                [abs(number(z) - limit) for z in discarded.z_order]))
+            isempty(gaps) || println("  distance to the bound (z): median ",
+                digits3(gaps[(length(gaps) + 1) ÷ 2]), ", max ", digits3(last(gaps)))
+            # Worst structures: the highest z for the B-factors, the lowest for
+            # the Q-scores.
+            worst = sort(discarded,
+                order(:z_order; by = number, rev = metric == "bfactor"))
+            println("  worst structures (protein, PDB, median z of the ordered residues):")
+            for row in eachrow(first(worst, 10))
+                println("    ", rpad(row.protein_id, 12), rpad(row.PDB, 6),
+                    "z_order = ", rpad(digits3(number(row.z_order)), 9),
+                    "n_order = ", rpad(coalesce(row.n_order, "NA"), 6),
+                    coalesce(row.resolution, "NA"), " Å ", row.method_group)
+            end
+        end
+    end
+
+    discarded = reviewed[reviewed.verdict .== "discarded", :]
+    if nrow(discarded) > 0
+        accepted = Set(quality.protein_id[quality.verdict .== "accepted"])
+        lost = setdiff(Set(discarded.protein_id), accepted)
+        println("\nProteins with a discarded structure: ",
+            length(unique(discarded.protein_id)),
+            "; of which losing every structure: ", length(lost))
+        isempty(lost) || println("  ", join(first(sort(collect(lost)), 10), ", "),
+            length(lost) > 10 ? ", ..." : "")
+    end
+
+    # What 21_aggregated_labels.jl did with them.
+    log = read_text_csv(PDB_LOG_PATH)
+    if log !== nothing && "reason" in names(log)
+        reasons = ["low_quality_bfactor", "low_quality_qscore", "quality_not_evaluable",
+            "low_quality"]
+        println("\nPDB log of 21_aggregated_labels.jl (", nrow(log), " rows):")
+        print_counts([reason => count(==(reason), log.reason) for reason in reasons],
+            nrow(log))
+        dropped = log[in.(coalesce.(log.reason, ""), Ref(Set(reasons))), :]
+        if nrow(dropped) > 0
+            used = Set(log.protein_id[coalesce.(log.reason, "") .== "used"])
+            println("Proteins with a PDB entry dropped by the quality review: ",
+                length(unique(dropped.protein_id)),
+                "; of which without any used PDB entry left: ",
+                length(setdiff(Set(dropped.protein_id), used)))
+        end
     end
 end
 
@@ -374,8 +486,8 @@ function show_mutation_summary()
     println("\nOrigin of the mutations:")
     print_counts(
         [
-            "PDB only (script 20)" => length(setdiff(pdb_ids, nmr_ids)),
-            "NMR only (script 22)" => length(setdiff(nmr_ids, pdb_ids)),
+            "PDB only (script 21)" => length(setdiff(pdb_ids, nmr_ids)),
+            "NMR only (script 23)" => length(setdiff(nmr_ids, pdb_ids)),
             "PDB and NMR (same variants)" => length(intersect(pdb_ids, nmr_ids))],
         length(union(pdb_ids, nmr_ids)))
 
@@ -554,7 +666,7 @@ function show_low_identity_summary()
             sum(n_variants))
     end
 
-    # Origin: script 20 (PDB) / script 22 (NMR).
+    # Origin: script 21 (PDB) / script 23 (NMR).
     aggregated = read_text_csv(AGGREGATED_PATH)
     chemical_shift = read_text_csv(CS_LABELS_PATH)
     low_ids(t) = t === nothing || !("identity_to_canonical" in names(t)) ?
@@ -564,8 +676,8 @@ function show_low_identity_summary()
     println("\nOrigin of these entries:")
     print_counts(
         [
-            "PDB only (script 20)" => length(setdiff(pdb_ids, nmr_ids)),
-            "NMR only (script 22)" => length(setdiff(nmr_ids, pdb_ids)),
+            "PDB only (script 21)" => length(setdiff(pdb_ids, nmr_ids)),
+            "NMR only (script 23)" => length(setdiff(nmr_ids, pdb_ids)),
             "PDB and NMR (exactly the same variants)" =>
                 length(intersect(pdb_ids, nmr_ids))],
         length(union(pdb_ids, nmr_ids)))
@@ -712,24 +824,70 @@ function show_label_ranges()
 end
 
 """
+Origin of the motif instances of the SLiM table (ELM, or MoMaP without an ELM
+counterpart) and whether 24_slim_motifs.jl was given the MoMaP export: without
+it the table holds ELM instances only, and a count of zero MoMaP instances
+says nothing about MoMaP itself.
+"""
+function show_slim_sources(slim)
+    "instances" in names(slim) || return
+    # 24_slim_motifs.jl records the MoMaP parameters in the README beside its
+    # CSV: no such line means it ran on ELM alone.
+    readme = joinpath(dirname(SLIM_PATH), "README.md")
+    momap_lines = isfile(readme) ?
+                  [strip(line) for line in eachline(readme) if occursin("MoMaP", line)] :
+                  String[]
+    if isempty(momap_lines)
+        println("MoMaP: NOT merged into this table. 24_slim_motifs.jl ran without",
+            " --momap_path, or no file was found at that path, so the instances",
+            " below come from ELM only. This says nothing about what MoMaP",
+            " annotates: rerun script 24 with --momap_path <export .tdt> to merge it.")
+    else
+        println("MoMaP merged by 24_slim_motifs.jl (from its README):")
+        for line in momap_lines
+            println("  ", line)
+        end
+    end
+
+    # Instances of each entry, by origin: a MoMaP instance without an ELM
+    # counterpart is named MoMaP_<specificity_id>, the others keep their
+    # ELMIdentifier (a MoMaP instance matching an ELM one is that ELM
+    # instance, with the curated ELM boundaries).
+    instances = [String(strip(motif))
+                 for row in eachrow(slim)
+                 if !ismissing(row.instances)
+                 for motif in split(String(row.instances), ";"; keepempty = false)]
+    is_momap(motif) = startswith(motif, "MoMaP_")
+    n_momap = count(is_momap, instances)
+    entries_with = count(
+        row -> !ismissing(row.instances) && occursin("MoMaP_", String(row.instances)),
+        eachrow(slim))
+    classes = unique([first(split(motif, ":")) for motif in instances if is_momap(motif)])
+    println("\nInstances kept, summed over the ", nrow(slim), " entries: ",
+        length(instances), " (ELM: ", length(instances) - n_momap,
+        "; MoMaP without an ELM counterpart: ", n_momap, " in ", length(classes),
+        " classes, on ", entries_with, " entries)")
+    if n_momap == 0 && !isempty(momap_lines)
+        println("  No MoMaP-only instance in the table although MoMaP was merged:",
+            " either every MoMaP instance of a dataset protein matched an ELM",
+            " instance (within the window, ELM boundaries kept), or none lies",
+            " entirely in a DisProt disordered region of a dataset protein.",
+            " The log of script 24 gives the counts before these two filters.")
+    end
+    isempty(classes) || println("  MoMaP classes: ",
+        join(first(sort(classes), 10), ", "), length(classes) > 10 ? ", ..." : "")
+end
+
+"""
 SLiM instances searched on the sequence of each entry: instances of the protein
 that mutations lose because their variants break the motif.
 """
 function show_slim_variants()
     slim = read_text_csv(SLIM_PATH)
     (slim === nothing || !("instances_lost" in names(slim))) && return
-    println("\n", "="^80, "\nSLiM instances on the variant sequences\n", "="^80)
-    # Instances coming from MoMaP without an ELM counterpart (merged by
-    # 23_slim_motifs.jl) are named MoMaP_<specificity_id>.
-    if "instances" in names(slim)
-        with_momap = count(
-            x -> !ismissing(x) && occursin("MoMaP_", x), slim.instances)
-        n_momap = sum(
-            count(m -> startswith(m, "MoMaP_"), split(coalesce(x, ""), ";"))
-            for x in slim.instances; init = 0)
-        println("Entries with a MoMaP instance without an ELM counterpart: ",
-            with_momap, " (", n_momap, " instances)")
-    end
+    println("\n", "="^80, "\nSLiM instances: origin and variant sequences\n", "="^80)
+    show_slim_sources(slim)
+    println()
     for state in (MUTATION,)
         rows = slim[coalesce.(slim.state, "") .== state, :]
         lost = rows[.!ismissing.(rows.instances_lost), :]
@@ -744,6 +902,7 @@ function show_slim_variants()
     end
 end
 
+show_structure_quality_summary()
 show_nmr_summary()
 show_mutation_summary()
 show_low_identity_summary()

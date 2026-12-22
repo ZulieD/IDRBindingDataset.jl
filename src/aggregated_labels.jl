@@ -264,7 +264,8 @@ end
         min_identity = PDB_CONTACT_MIN_MAPPING_IDENTITY,
         binding_flank = BINDING_REGION_FLANK, remove_duplicates = true,
         pdb_binding_scope = :binding, group_mutations = true,
-        mutation_min_binding_residues = 1)
+        structure_quality = nothing, quality_drop_reasons = (),
+        quality_accept_not_evaluable = false, mutation_min_binding_residues = 1)
 
 Aggregate DisProt labels, UniProt binding sites (`build_uniprot_binding_sites_table`)
 and PDB contacts (`build_pdb_contacts_table`) into one row per entry: the
@@ -281,7 +282,19 @@ DisProt binding region extended by `binding_flank` residues on each side go to
 the `canonical` entry; the others are grouped by their mutations there
 (`mutations` column of the contacts table), each group giving a `mutation`
 entry (`details`, e.g. `L27P;A30G`; sequence carrying the mutations). Other
-mismatched residues are not counted. With `group_mutations`, PDB entries below
+mismatched residues are not counted.
+
+With `structure_quality` (`structure_quality_lookup` of the table of
+20_structure_quality.jl), the verdict of that script decides whether a PDB
+entry is kept (`low_quality_bfactor`, `low_quality_qscore`,
+`quality_not_evaluable` in the log) in place of the `max_resolution` filter,
+for every entry the table covers. A structure the review did not judge for
+want of ordered residues (`QUALITY_NO_ORDER_REASONS`) is kept;
+`quality_drop_reasons = QUALITY_NO_ORDER_REASONS` drops those instead, and
+`quality_accept_not_evaluable` keeps every structure the review could not
+judge, whatever the reason.
+
+With `group_mutations`, PDB entries below
 `min_identity` (that pass the other filters) are not discarded at once: they
 are mutations carrying every variant of the construct
 (`_normalize_details`), structures carrying exactly the same ones sharing an
@@ -300,7 +313,9 @@ PDB contacts are only counted on DisProt binding residues (label `2`;
 Only entries with at least one used PDB entry are returned. Returns
 `(table, pdb_log)` where `pdb_log` gives, for every contacts row, the entry it
 goes to (`entry_id`, empty when filtered before), whether it was used and why
-(`used`, `status:<status>`, `low_quality`, `low_identity` (below
+(`used`, `status:<status>`, `low_quality` (resolution filter),
+`low_quality_bfactor` / `low_quality_qscore` / `quality_not_evaluable`
+(verdict of 20_structure_quality.jl), `low_identity` (below
 `min_identity`, `group_mutations` disabled or no variant to group on),
 `mutation_no_binding_coverage` (construct observing too few binding
 residues), `ambiguous_mutation` (two residues
@@ -320,6 +335,9 @@ function build_aggregated_labels_table(
         remove_duplicates::Bool = true,
         pdb_binding_scope::Symbol = :binding,
         group_mutations::Bool = true,
+        structure_quality::Union{Nothing, AbstractDict} = nothing,
+        quality_drop_reasons = (),
+        quality_accept_not_evaluable::Bool = false,
         mutation_min_binding_residues::Integer = 1
 )
     _require_columns(dataset,
@@ -367,12 +385,16 @@ function build_aggregated_labels_table(
             positions = [m[2] for m in mutations]
             low_identity = ismissing(row.identity) || isnan(row.identity) ||
                            row.identity < min_identity
+            # Quality: the verdict of 20_structure_quality.jl when the entry is
+            # in `structure_quality`, the resolution filter otherwise.
+            quality_reason = _pdb_quality_reason(row, structure_quality;
+                max_resolution = max_resolution, keep_no_resolution = keep_no_resolution,
+                keep_no_info = keep_no_info, drop_reasons = quality_drop_reasons,
+                accept_not_evaluable = quality_accept_not_evaluable)
             reason = if !(row.status in usable_statuses)
                 "status:$(row.status)"
-            elseif !_passes_pdb_quality(row.quality_category, row.resolution;
-                max_resolution = max_resolution, keep_no_resolution = keep_no_resolution,
-                keep_no_info = keep_no_info)
-                "low_quality"
+            elseif quality_reason !== nothing
+                quality_reason
             elseif low_identity &&
                    !(group_mutations && !ismissing(row.identity) &&
                      !isnan(row.identity))
