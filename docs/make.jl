@@ -40,7 +40,7 @@ makedocs(;
 
 deploydocs(;
     repo = "github.com/" * GITHUB_REPO,
-    devbranch = "main",
+    devbranch = "docs_website",
     # The CSV files are copied in every build: keep a single commit on gh-pages
     # so that the branch does not grow with each deployment.
     forcepush = true
