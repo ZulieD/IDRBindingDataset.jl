@@ -17,9 +17,10 @@ DocMeta.setdocmeta!(IDRBindingDataset, :DocTestSetup, :(using IDRBindingDataset)
 
 makedocs(;
     modules = [IDRBindingDataset],
-    authors = "Diego Javier Zea <diegozea@gmail.com> and contributors",
+    authors = "Diego Javier Zea <diegozea@gmail.com> and Julie Liliane Daniel",
     repo = Remotes.GitHub(String.(split(GITHUB_REPO, "/"))...),
     sitename = "IDRBindingDataset.jl",
+    warnonly = [:missing_docs],   # signale les docstrings absentes sans arrêter la construction
     format = Documenter.HTML(;
         canonical = SITE_URL,
         edit_link = "main",
