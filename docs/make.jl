@@ -1,26 +1,47 @@
 using IDRBindingDataset
 using Documenter
 
+# Repository the site belongs to: the one running the GitHub Action (a fork or the
+# main repository), diegozea/IDRBindingDataset.jl when built locally.
+const GITHUB_REPO = get(ENV, "GITHUB_REPOSITORY", "diegozea/IDRBindingDataset.jl")
+const REPO_URL = "https://github.com/" * GITHUB_REPO
+const SITE_URL = "https://" * lowercase(first(split(GITHUB_REPO, "/"))) * ".github.io/" *
+                 last(split(GITHUB_REPO, "/"))
+
+# Dataset page, table index of the Manipulation page and copies of the CSV files
+include("generate_data_pages.jl")
+tables = generate_data_pages(; repo_url = REPO_URL, branch = "main")
+copy_data_to_src(tables)
+
 DocMeta.setdocmeta!(IDRBindingDataset, :DocTestSetup, :(using IDRBindingDataset); recursive = true)
 
 makedocs(;
     modules = [IDRBindingDataset],
     authors = "Diego Javier Zea <diegozea@gmail.com> and contributors",
+    repo = Remotes.GitHub(String.(split(GITHUB_REPO, "/"))...),
     sitename = "IDRBindingDataset.jl",
     format = Documenter.HTML(;
-        canonical = "https://diegozea.github.io/IDRBindingDataset.jl",
+        canonical = SITE_URL,
         edit_link = "main",
-        assets = String[],
-        size_threshold_ignore = ["index.md"]
+        assets = ["assets/explorer.css", "assets/explorer.js"],
+        size_threshold_ignore = ["api.md", "dataset.md"]
     ),
     pages = [
         "Home" => "index.md",
-        "Raw Data Workflow" => "raw_data.md",
-        "ELM Motif Workflow" => "elm_motifs.md"
+        "Dataset" => "dataset.md",
+        "Manipulation" => "manipulation.md",
+        "Workflows" => [
+            "Raw Data Workflow" => "raw_data.md",
+            "ELM Motif Workflow" => "elm_motifs.md"
+        ],
+        "API reference" => "api.md"
     ]
 )
 
 deploydocs(;
-    repo = "github.com/diegozea/IDRBindingDataset.jl",
-    devbranch = "main"
+    repo = "github.com/" * GITHUB_REPO,
+    devbranch = "main",
+    # The CSV files are copied in every build: keep a single commit on gh-pages
+    # so that the branch does not grow with each deployment.
+    forcepush = true
 )
